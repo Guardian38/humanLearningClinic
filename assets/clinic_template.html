@@ -237,6 +237,17 @@ textarea {
 sub, sup { line-height: 0; }
 .ansline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
 .ansline label { font-size: .85rem; color: var(--muted); }
+/* 코드 빈칸 채우기(fill): 코드 안의 입력칸과 채점 결과 */
+pre.fillcode { line-height: 2; }
+pre.fillcode input.blank { font: inherit; color: var(--fg); background: var(--surface-2); border: 1px solid var(--accent); border-radius: 5px; padding: 0 4px; margin: 0 2px; vertical-align: baseline; }
+pre.fillcode .bnum { font-size: .9em; color: var(--accent); font-weight: 700; margin-right: 1px; }
+pre.fillcode .bres { border-radius: 5px; padding: 0 4px; margin: 0 2px; font-weight: 600; }
+pre.fillcode .bres.ok { color: var(--ok); background: var(--ok-bg); }
+pre.fillcode .bres.bad { color: var(--bad); background: var(--bad-bg); text-decoration: line-through; }
+pre.fillcode .bres.key { color: var(--ok); background: var(--ok-bg); }
+table.filltab { border-collapse: collapse; margin: 8px 0 0; font-size: .92rem; }
+table.filltab td, table.filltab th { border: 1px solid var(--border); padding: 4px 10px; text-align: left; }
+table.filltab td.m { font-family: var(--font-mono); }
 .ansline input[type=text] { flex: 1; min-width: 12em; font: inherit; font-family: var(--font-mono); font-size: .92rem; color: var(--fg); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
 .photo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .photo img { max-height: 160px; max-width: 100%; border-radius: 6px; border: 1px solid var(--border); }
@@ -317,6 +328,7 @@ const CAUSES = { concept: '개념 혼동', calc: '계산 실수', misread: '문�
 // '모르겠음'으로 넘긴 문제는 고를 원인이 없으므로 원인 칩(CAUSES)에는 넣지 않고 집계에만 쓴다
 const CAUSE_LABELS = { ...CAUSES, dunno: '모르겠음', none: '원인 미선택' };
 const VERDICT = { correct: '맞음', partial: '부분 정답', wrong: '틀림' };
+const TYPE_NAME = { mc: '객관식', open: '서술형', short: '단답형', fill: '빈칸 채우기' };
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function plain(html) {
@@ -403,7 +415,11 @@ if (CODE) {
     // 기본 묶음에 없는 언어만 따로 불러온다
     const more = [].concat(CODE.lang || [], CODE.extra || []).filter(l => !window.hljs.getLanguage(l));
     Promise.all(more.map(l => new Promise(res => { const x = document.createElement('script'); x.src = `${HLJS}languages/${l}.min.js`; x.onload = x.onerror = res; document.head.appendChild(x); })))
-      .then(() => { hlReady = true; hlIn(document.body); });
+      .then(() => {
+        hlReady = true; hlIn(document.body);
+        // 빈칸 코드는 입력칸이 섞여 있어 hlIn이 건드리지 않는다. 색칠할 수 있게 되면 카드를 다시 그린다(입력한 값은 지킨다)
+        if (typeof P !== 'undefined' && P.q && P.q.t === 'fill' && P.view !== 'summary') { syncDrafts(); renderCard(); }
+      });
   };
   document.head.appendChild(s);
 }
@@ -927,6 +943,50 @@ function checkShort(q, input) {
 }
 const ansText = q => [].concat(q.ans).join(' 또는 ');
 
+/* ---------- 코드 빈칸 채우기(fill) ---------- */
+// q.fill: 빈칸 자리에 [[1]], [[2]]…를 넣은 코드(평문). q.ans: 빈칸마다 정답 하나 또는 인정 답 목록
+// 비교는 글자로만 한다: 공백과 끝의 세미콜론은 무시하고, PROFILE.fillIgnoreCase면 대소문자도 무시한다
+const FILL_MARK = /\[\[(\d+)\]\]/g;
+const normFill = x => { const s = String(x == null ? '' : x).replace(/\s+/g, '').replace(/;+$/, ''); return PROFILE.fillIgnoreCase ? s.toLowerCase() : s; };
+const fillKeys = (q, i) => [].concat((q.ans || [])[i] == null ? [] : q.ans[i]).map(String);
+const fillCount = q => (q.ans || []).length;
+const fillOk = (q, i, v) => fillKeys(q, i).some(k => normFill(k) === normFill(v));
+const BN = i => LETTERS[i] || `(${i + 1})`;
+const fillAnsText = q => (q.ans || []).map((_, i) => `${BN(i)} ${fillKeys(q, i).join(' 또는 ')}`).join('  ');
+const fillCodeText = q => '```' + (q.lang || (CODE && CODE.lang) || '') + '\n' + String(q.fill || '').replace(FILL_MARK, (m, n) => `[빈칸 ${BN(+n - 1)}]`) + '\n```';
+// mode: 'input'(입력칸) | 'result'(내 답 채점 표시, a 필요) | 'key'(정답을 채운 코드)
+function fillCodeHTML(q, mode, a) {
+  const src = String(q.fill || ''), lang = q.lang || (CODE && CODE.lang) || '';
+  const drafts = P.ui.fillDraft || [];
+  // 입력칸 너비는 문제 안에서 모두 같게 한다(빈칸마다 다르면 정답 길이가 드러난다)
+  const w = Math.max(8, ...(q.ans || []).map((_, k) => Math.max(0, ...fillKeys(q, k).map(x => x.length)) + 2));
+  let out = '', i = 0;
+  for (const m of src.matchAll(FILL_MARK)) {
+    out += hlCode(src.slice(i, m.index), lang);
+    const k = +m[1] - 1, keys = fillKeys(q, k);
+    if (mode === 'input') {
+      out += `<span class="bnum">${BN(k)}</span><input type="text" class="blank" data-i="${k}" size="${w}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="빈칸 ${k + 1}" value="${esc(drafts[k] || '')}">`;
+    } else if (mode === 'result') {
+      const v = (a.answers || [])[k] || '', ok = !!(a.blanks || [])[k];
+      out += `<span class="bnum">${BN(k)}</span>` + (ok ? `<span class="bres ok">${esc(v)}</span>` : `${v ? `<span class="bres bad">${esc(v)}</span>` : ''}<span class="bres key">${esc(keys[0] || '')}</span>`);
+    } else out += `<span class="bnum">${BN(k)}</span><span class="bres key">${esc(keys[0] || '')}</span>`;
+    i = m.index + m[0].length;
+  }
+  out += hlCode(src.slice(i), lang);
+  // data-hl: hlIn이 입력칸을 지우지 않게 이미 색칠한 것으로 표시한다
+  return `<pre class="fillcode"><code data-hl="1">${out}</code></pre>`;
+}
+function fillTable(q, a) {
+  const rows = (q.ans || []).map((_, i) => {
+    const v = a ? (a.answers || [])[i] || '' : null, ok = a ? !!(a.blanks || [])[i] : null;
+    const alt = fillKeys(q, i).slice(1);
+    return `<tr><td>${BN(i)}</td>${a ? `<td class="m">${esc(v || '(비어 있음)')}</td><td>${a.dunno ? '' : ok ? '<span class="verdict correct">맞음</span>' : '<span class="verdict wrong">틀림</span>'}</td>` : ''}<td class="m">${esc(fillKeys(q, i)[0] || '')}${alt.length ? `<span class="hint"> (또는 ${esc(alt.join(', '))})</span>` : ''}</td></tr>`;
+  }).join('');
+  return `<table class="filltab"><tr><th>빈칸</th>${a ? '<th>내 답</th><th></th>' : ''}<th>정답</th></tr>${rows}</table>`;
+}
+// 빈칸을 모두 맞히면 맞음, 일부만 맞히면 부분 정답, 하나도 못 맞히면 틀림
+const fillVerdict = blanks => blanks.every(Boolean) ? 'correct' : blanks.some(Boolean) ? 'partial' : 'wrong';
+
 const figText = q => q.fig ? `[그림 설명] ${q.fig.alt || '(설명 없음)'}\n` : '';
 // 서술형의 다른 인정 답안(alts): 모범 답안과 다른 근거·설명으로도 같은 점수를 받는 답안들
 const altText = q => (q.alts || []).length ? `[다른 인정 답안: 모범 답안 대신 이 중 하나만 써도 같은 점수]\n${q.alts.map((x, i) => `${i + 1}. ${PT(q, x)}`).join('\n')}\n` : '';
@@ -937,6 +997,7 @@ function context(q, a) {
   if (a.dunno) {
     if (q.t === 'mc') s += `[보기]\n${q.o.map((o, i) => `${i + 1}. ${PT(q, o)}`).join('\n')}\n[정답] ${q.a + 1}번: ${PT(q, q.o[q.a])}\n[해설] ${PT(q, q.e || '')}\n`;
     else if (q.t === 'short') s += `[정답] ${ansText(q)}\n[풀이·해설] ${PT(q, q.e || '')}\n`;
+    else if (q.t === 'fill') s += `[빈칸이 있는 코드]\n${fillCodeText(q)}\n[빈칸 정답] ${fillAnsText(q)}\n[해설] ${PT(q, q.e || '')}\n`;
     else s += `[모범 답안] ${PT(q, q.a)}\n${altText(q)}${q.run ? `[의도한 출력]\n${q.run.out}\n` : ''}`;
     s += '[학생의 답] 답하지 않고 "모르겠음"을 눌렀다\n';
   } else if (q.t === 'mc') {
@@ -947,6 +1008,9 @@ function context(q, a) {
     if (a.work) s += `[학생 풀이] ${a.work}\n`;
     if (a.grade && a.grade.transcript) s += `[학생 풀이(사진을 옮겨 적음)] ${a.grade.transcript}\n`;
     if (a.grade && a.grade.errorStep) s += `[처음 틀린 단계] ${a.grade.errorStep}\n`;
+  } else if (q.t === 'fill') {
+    s += `[빈칸이 있는 코드]\n${fillCodeText(q)}\n[빈칸 정답] ${fillAnsText(q)}\n[해설] ${PT(q, q.e || '')}\n`;
+    s += `[학생이 채운 답] ${(q.ans || []).map((_, i) => `${BN(i)} ${(a.answers || [])[i] || '(비어 있음)'} (${(a.blanks || [])[i] ? '맞음' : '틀림'})`).join('  ')}\n`;
   } else {
     s += `[모범 답안] ${PT(q, q.a)}\n${altText(q)}[학생 답안] ${a.answer || '(비어 있음)'}\n`;
     if (q.run) s += runText(q, a.run);
@@ -1118,6 +1182,8 @@ function syncDrafts() {
   const d = $('#disputeNote'); if (d) P.ui.dNote = d.value;
   const o = $('#objBox'); if (o) P.ui.objDraft = o.value;
   const sb = $('#shortBox'); if (sb) P.ui.shortDraft = sb.value;
+  const bl = document.querySelectorAll('#card input.blank');
+  if (bl.length) { const d = P.ui.fillDraft = P.ui.fillDraft || []; bl.forEach(x => { d[+x.dataset.i] = x.value; }); }
 }
 
 /* ---------- 카드 조각 ---------- */
@@ -1226,6 +1292,36 @@ function shortBody(q, a) {
   h += `<div class="row"><span class="hint">판정 바꾸기:</span>${ov}</div>`;
   return h + causeHTML(a);
 }
+function fillBody(q, a) {
+  const u = P.ui;
+  if (!a) {
+    let h = hintsHTML(q, null) + fillCodeHTML(q, 'input');
+    h += `<p class="hint" style="margin:4px 0 0">빈칸마다 답을 쓰세요. 공백${PROFILE.fillIgnoreCase ? '과 대소문자' : ''}는 따지지 않습니다. Enter로 다음 빈칸, 마지막 빈칸에서 Enter를 누르면 제출합니다.</p>`;
+    h += `<div class="row"><button type="button" class="btn primary" data-act="submitFill">제출</button></div>`;
+    if (u.gradeErr) h += `<p class="err">${esc(u.gradeErr)}</p>`;
+    return h;
+  }
+  const v = verdictOf(a), n = (a.blanks || []).filter(Boolean).length;
+  let h = `<div class="ansline"><span class="verdict ${v}">${VERDICT[v]}${a.override ? ' · 판정 수정됨' : ''}</span><span class="hint">빈칸 ${fillCount(q)}개 중 ${n}개 맞음</span></div>`;
+  h += fillCodeHTML(q, 'result', a) + fillTable(q, a);
+  if (a.secs) h += `<p class="hint" style="margin:6px 0 0">풀이 시간 ${fmtSecs(a.secs)}${a.hints ? ` · 힌트 ${a.hints}개` : ''}</p>`;
+  h += hintsHTML(q, a);
+  if (q.e) h += `<div class="panel ${v === 'correct' ? 'ok' : v === 'partial' ? 'mid' : 'bad'}"><span class="lbl">해설</span>${T(q, q.e)}</div>`;
+  const ov = ['correct', 'partial', 'wrong'].map(k => `<button type="button" class="btn small" data-act="override" data-v="${k}" ${v === k ? 'disabled' : ''}>${VERDICT[k]}</button>`).join('');
+  h += `<div class="row"><span class="hint">글자는 다르지만 뜻이 같은 답이면 판정 바꾸기:</span>${ov}</div>`;
+  return h + causeHTML(a);
+}
+function submitFill() {
+  const q = P.q; syncDrafts();
+  const d = P.ui.fillDraft || [], n = fillCount(q);
+  const answers = Array.from({ length: n }, (_, i) => String(d[i] || '').trim());
+  if (answers.every(x => !x)) { P.ui.gradeErr = '빈칸에 답을 먼저 써 주세요.'; return renderCard(); }
+  const blanks = answers.map((x, i) => !!x && fillOk(q, i, x));
+  const verdict = fillVerdict(blanks);
+  P.ui.gradeErr = '';
+  newAttempt({ answers, blanks, answer: answers.map((x, i) => `${BN(i)} ${x}`).join('  '), correct: verdict === 'correct', grade: { by: 'auto', verdict }, override: null });
+  renderCard(); renderSide();
+}
 function mcBody(q, a) {
   const opts = q.o.map((o, i) => {
     let cls = 'opt';
@@ -1258,6 +1354,7 @@ function dunnoAnswerHTML(q) {
     return `<div class="opts">${opts}</div><div class="panel ok"><span class="lbl">정답은 ${LETTERS[q.a]}</span>${T(q, q.e || '')}</div>`;
   }
   if (q.t === 'short') return `<div class="panel ok"><span class="lbl">정답 ${esc(ansText(q))}</span>${T(q, q.e || '')}</div>`;
+  if (q.t === 'fill') return fillCodeHTML(q, 'key') + fillTable(q, null) + (q.e ? `<div class="panel ok"><span class="lbl">해설</span>${T(q, q.e)}</div>` : '');
   return `<div class="panel ok"><span class="lbl">모범 답안</span>${T(q, q.a)}</div>` + altHTML(q) + (isCodeQ(q) ? runHTML(q, null) : '');
 }
 function explainHTML(q, a) {
@@ -1350,6 +1447,7 @@ const JUDGE = { accept: ['correct', '이의 인정'], partial: ['partial', '일�
 function fixPreview(q, r) {
   const f = r.revised;
   if (q.t === 'short') return `<div style="margin:0;font-weight:500">${richText(f.q)}</div><div style="margin:6px 0 0"><b>정답</b> ${esc([].concat(f.ans).join(' 또는 '))}</div>${f.e ? `<div style="margin:6px 0 0"><b>풀이</b> ${richText(f.e)}</div>` : ''}`;
+  if (q.t === 'fill') return `<div style="margin:0;font-weight:500">${richText(f.q)}</div>${fillCodeHTML({ lang: q.lang, ...f }, 'key')}${fillTable(f, null)}${f.e ? `<div style="margin:6px 0 0"><b>해설</b> ${richText(f.e)}</div>` : ''}`;
   if (q.t === 'mc') return `<div style="margin:0;font-weight:500">${richText(f.q)}</div><ul>${f.o.map((o, i) => `<li${i === f.a ? ' style="color:var(--ok);font-weight:600"' : ''}>${LETTERS[i]} ${richText(o)}${i === f.a ? ' (정답)' : ''}</li>`).join('')}</ul>${f.e ? `<div style="margin:6px 0 0"><b>해설</b> ${richText(f.e)}</div>` : ''}`;
   return `<div style="margin:0;font-weight:500">${richText(f.q)}</div><div style="margin:6px 0 0"><b>모범 답안</b> ${richText(f.a)}</div>`;
 }
@@ -1394,7 +1492,7 @@ function renderCard() {
   const a = cur(), wtxt = P.ui.why;
   const concept = cid || q.concept, w = q ? q.u : unitOf(cid);
   let h = `<div class="qhead">`;
-  h += q ? `<span class="num ${q.gen ? 'ai' : ''}">${qLabel(q)}</span><span>${esc(unitName(w))} · ${{ mc: '객관식', open: '서술형', short: '단답형' }[q.t]}</span>${q.work === 'photo' ? '<span class="tag">종이 풀이</span>' : ''}`
+  h += q ? `<span class="num ${q.gen ? 'ai' : ''}">${qLabel(q)}</span><span>${esc(unitName(w))} · ${TYPE_NAME[q.t]}</span>${q.work === 'photo' ? '<span class="tag">종이 풀이</span>' : ''}`
     : `<span class="num recall">기억 되살리기</span><span>${esc(unitName(w))}</span>`;
   h += `<span class="concept">${esc(CONCEPTS[concept][0])}</span>${q && q.fixed ? `<span class="concept" title="${esc(q.fixed.changes || '')}">이의 제기로 수정됨</span>` : ''}${wtxt && q ? `<span class="why">${esc(wtxt)}</span>` : ''}</div>`;
   if (P.ui.note) h += `<p class="hint" style="margin:6px 0 0">${esc(P.ui.note)}</p>`;
@@ -1406,7 +1504,7 @@ function renderCard() {
   }
   if (q) {
     h += `<div class="stem">${T(q, q.q)}</div>` + figHTML(q);
-    h += a && a.dunno ? dunnoBody(q, a) : q.t === 'mc' ? mcBody(q, a) : q.t === 'short' ? shortBody(q, a) : openBody(q, a);
+    h += a && a.dunno ? dunnoBody(q, a) : q.t === 'mc' ? mcBody(q, a) : q.t === 'short' ? shortBody(q, a) : q.t === 'fill' ? fillBody(q, a) : openBody(q, a);
     if (a) h += guideLink(q.concept);
     h += objectionHTML(q, a);
     h += disputeHTML(q);
@@ -1659,6 +1757,9 @@ function cleanReview(r, q) {
     } else if (q.t === 'short') {
       const ans = Array.isArray(f.ans) ? f.ans.map(s).filter(Boolean) : s(f.ans);
       if (s(f.q) && ans.length) out.revised = { q: s(f.q), ans, e: s(f.e) };
+    } else if (q.t === 'fill') {
+      const v = fillClean(f);
+      if (v) out.revised = { q: v.q, fill: v.fill, ans: v.ans, e: v.e, ...(v.lang ? { lang: v.lang } : {}) };
     } else if (s(f.q) && s(f.a)) out.revised = { q: s(f.q), a: s(f.a) };
   }
   return out;
@@ -1667,9 +1768,10 @@ function objPrompt(q, a, text) {
   const shape = q.t === 'mc'
     ? `{"q":"문제","o":["보기", … 원래와 같은 개수가 좋음],"a":정답 보기의 인덱스(0부터),"e":"해설 2~3문장"}`
     : q.t === 'short' ? `{"q":"문제","ans":"정답(수는 -15나 1/2, 행렬은 [1 2; 3 4] 꼴)","e":"풀이·해설 2~4문장"}`
+    : q.t === 'fill' ? FILL_SHAPE
     : `{"q":"문제","a":"모범 답안 2~4문장"}`;
   return `${ROLE}
-학생이 아래 문제의 정답·해설${q.t === 'open' ? '(모범 답안, 채점 결과 포함)' : q.t === 'short' ? '(풀이 확인 결과 포함)' : ''}에 이의를 제기했다. 강의 노트를 기준으로 이의가 옳은지 공정하게 판단하라.
+학생이 아래 문제의 정답·해설${q.t === 'open' ? '(모범 답안, 채점 결과 포함)' : q.t === 'short' ? '(풀이 확인 결과 포함)' : q.t === 'fill' ? '(빈칸별 정답과 인정 답. 빈칸은 글자로만 비교하므로, 뜻이 같은데 목록에 없는 답이면 그 답을 인정 답에 더한다)' : ''}에 이의를 제기했다. 강의 노트를 기준으로 이의가 옳은지 공정하게 판단하라.
 - 학생 말이 옳으면 분명히 인정하고, 틀리면 근거를 들어 정중하게 설명한다. 학생 의견에 무조건 맞춰 주지 않는다.
 - 이의의 근거가 교과서·일반적인 정의이고 강의 노트와 다르면, 강의 기준의 정답을 유지한다(시험은 강의 기준). 반대로 정답·해설·모범 답안이 강의 노트와 어긋나고 일반적인 정의를 따르고 있으면, 강의 노트에 맞게 고친다.
 - 문제를 고쳐야 하면(정답 오류, 해설 오류, 모호한 표현, 다른 문제의 조건이 있어야 풀림, 슬라이드에 없는 용어 등) 고친 문제를 revised에 낸다. 개념과 출제 의도는 유지하고 고칠 곳만 고치며, 문제없는 보기와 문장은 그대로 둔다.
@@ -1719,19 +1821,27 @@ function applyFix() {
   if (!q || !r || !r.revised) return;
   const f = r.revised;
   const prev = q.t === 'mc' ? { q: PT(q, q.q), o: q.o.map(x => PT(q, x)), a: q.a, e: PT(q, q.e || '') }
-    : q.t === 'short' ? { q: PT(q, q.q), ans: q.ans, e: PT(q, q.e || '') } : { q: PT(q, q.q), a: PT(q, q.a) };
+    : q.t === 'short' ? { q: PT(q, q.q), ans: q.ans, e: PT(q, q.e || '') }
+    : q.t === 'fill' ? { q: PT(q, q.q), fill: q.fill, ans: q.ans, e: PT(q, q.e || '') } : { q: PT(q, q.q), a: PT(q, q.a) };
+  // 빈칸 문제: 고친 정답·인정 답으로 이번 풀이를 다시 맞춰 본다
+  const refill = q.t === 'fill' && a && !a.dunno ? (a.answers || []).map((x, i) => !!x && fillOk({ ...q, ...f }, i, x)) : null;
   // 객관식은 보기나 정답이 바뀌었을 때, 단답형은 정답이, 서술형은 모범 답안이 바뀌었을 때 이전 풀이를 무효로 한다
   const sameKey = (x, y) => { const px = parseAns(x), py = parseAns(y); return px && py ? sameAns(px, py) : normText(x) === normText(y); };
   const reset = q.t === 'mc' ? (f.a !== prev.a || JSON.stringify(f.o) !== JSON.stringify(prev.o))
-    : q.t === 'short' ? !sameKey([].concat(f.ans)[0], [].concat(prev.ans)[0]) : f.a !== prev.a;
+    : q.t === 'short' ? !sameKey([].concat(f.ans)[0], [].concat(prev.ans)[0])
+    // 빈칸 문제는 코드나 빈칸별 대표 정답이 바뀌면 무효(인정 답만 더한 것은 그대로)
+    : q.t === 'fill' ? (normFill(f.fill) !== normFill(prev.fill) || f.ans.length !== prev.ans.length || f.ans.some((x, i) => normFill([].concat(x)[0]) !== normFill([].concat(prev.ans[i])[0])))
+    : f.a !== prev.a;
   // 학생 답이 고친 정답으로도 맞고 채점 기준이 크게 바뀌지 않았으면(retest가 아니면) 이번 풀이를 맞은 것으로 남기고 다시 내지 않는다
   const okNow = !a || a.dunno ? false : q.t === 'mc' ? prev.o[a.pick] === f.o[f.a]
     : q.t === 'short' ? [].concat(f.ans).some(x => sameKey(a.answer || '', x))
+    : q.t === 'fill' ? fillVerdict(refill) === 'correct'
     : (r.regrade || verdictOf(a)) === 'correct';
   const keep = reset && okNow && !r.retest;
   if (keep) {
     if (q.t === 'mc') a.correct = true;
     else if (q.t === 'short') { a.correct = true; if (verdictOf(a) === 'wrong') a.override = 'correct'; }
+    else if (q.t === 'fill') { a.blanks = refill; a.correct = true; a.grade = { ...a.grade, verdict: 'correct' }; a.override = null; }
     else a.override = a.grade && a.grade.verdict === 'correct' ? null : 'correct';
     if (!isMiss(a)) a.cause = null;
     persist(a);
@@ -1750,6 +1860,13 @@ function applyFix() {
   } else {
     P.ui.obj = null;
     P.ui.note = '문제를 고쳤습니다. 정답은 그대로라 이전 풀이 기록은 유지됩니다.';
+    // 빈칸 문제에 인정 답을 더했으면 이번 풀이를 새 목록으로 다시 채점한다
+    if (refill && fillVerdict(refill) !== verdictOf(a)) {
+      a.blanks = refill; a.grade = { ...a.grade, verdict: fillVerdict(refill) }; a.correct = a.grade.verdict === 'correct'; a.override = null;
+      if (!isMiss(a)) a.cause = null;
+      persist(a);
+      P.ui.note = `문제를 고쳤습니다. 더한 인정 답으로 이번 풀이를 다시 채점했습니다: ${VERDICT[a.grade.verdict]}.`;
+    }
   }
 }
 
@@ -1766,6 +1883,19 @@ const GEN_SHAPE = {
   short: '{"t":"short","q":"문제","ans":"정답(수는 -15나 1/2, 행렬은 [1 2; 3 4] 꼴)","e":"풀이 과정 2~5문장","hints":["첫 힌트(방향만)","둘째 힌트(핵심 단계)"],"work":"손으로 3단계 넘게 계산해야 하면 \"photo\", 아니면 \"text\""}',
   open: '{"t":"open","q":"문제","a":"모범 답안 2~4문장(근거 한 갈래로)","alts":["똑같이 인정되는 다른 근거로 쓴 답안. 갈래마다 하나씩, 몇 개든(없으면 빈 배열)"],"hints":["힌트 하나"]}'
 };
+// 코드 빈칸 채우기: fill은 평문 코드(줄바꿈 \n), 빈칸 자리는 [[1]], [[2]]… ans는 빈칸 순서대로 정답 목록(첫 값이 대표 정답, 나머지는 똑같이 인정되는 답)
+const FILL_SHAPE = '{"t":"fill","q":"무엇을 채우는지 설명하는 문제 문장","fill":"빈칸 자리에 [[1]], [[2]]를 넣은 코드(평문, 줄바꿈은 \\n, 1~4개 빈칸)","lang":"이 코드의 언어(highlight.js 이름, 예: java, python)","ans":[["빈칸 1의 정답","똑같이 인정되는 다른 표기"],["빈칸 2의 정답"]],"e":"빈칸마다 왜 그 답인지 2~4문장","hints":["첫 힌트(방향만)"]}';
+GEN_SHAPE.fill = FILL_SHAPE;
+function fillClean(r) {
+  const s = x => typeof x === 'string' ? x.trim() : '';
+  // 코드는 첫 줄 들여쓰기를 지키려고 끝 공백만 지운다
+  const fill = typeof r.fill === 'string' ? r.fill.replace(/\s+$/, '') : '';
+  const ans = Array.isArray(r.ans) ? r.ans.map(x => [].concat(x).map(y => s(String(y == null ? '' : y))).filter(Boolean)) : [];
+  const nums = [...fill.matchAll(FILL_MARK)].map(m => +m[1]);
+  // 빈칸 번호는 1부터 빠짐없이 한 번씩, 빈칸마다 정답이 있어야 한다
+  if (!s(r.q) || !nums.length || nums.length > 6 || nums.length !== ans.length || nums.some((n, i) => n !== i + 1) || ans.some(x => !x.length)) return null;
+  return { q: s(r.q), fill, ans: ans.map(x => x.length === 1 ? x[0] : x), e: s(r.e), lang: s(r.lang) };
+}
 function cleanGen(r) {
   if (!r || typeof r !== 'object') return null;
   const s = x => typeof x === 'string' ? x.trim() : '';
@@ -1778,6 +1908,13 @@ function cleanGen(r) {
     if (CODE && (r.code || r.run)) out.code = true;
     // 모범 코드는 첫 줄 들여쓰기를 지키려고 끝 공백만 지운다. 의도한 출력은 페이지가 실행해서 만든다
     if (CODE && r.run && typeof r.run.sol === 'string' && r.run.sol.trim()) out.run = { sol: r.run.sol.replace(/\s+$/, ''), stdin: typeof r.run.stdin === 'string' ? r.run.stdin : '' };
+    return out;
+  }
+  if (r.t === 'fill') {
+    const v = fillClean(r);
+    if (!v) return null;
+    const out = { t: 'fill', q: v.q, fill: v.fill, ans: v.ans, e: v.e, hints };
+    if (v.lang) out.lang = v.lang;
     return out;
   }
   if (r.t === 'short') {
@@ -1818,7 +1955,7 @@ async function genFollowup(a) {
 반드시 지킬 규칙:
 ${COMMON_RULES.map((r, i) => `${i + 1}. ${r}`).join('\n')}
 4. 원래 문제를 표현만 바꿔 되풀이하지 않고, 아래 기존 문제와도 겹치지 않게 한다.
-5. 객관식은 보기 4개, 정답은 정확히 하나. 오답 보기는 흔한 오해에서 나온 그럴듯한 것으로 하고, 정답의 위치를 무작위로 정한다. 단답형은 정답이 수나 행렬 하나로 정해지게 한다.
+5. 객관식은 보기 4개, 정답은 정확히 하나. 오답 보기는 흔한 오해에서 나온 그럴듯한 것으로 하고, 정답의 위치를 무작위로 정한다. 단답형은 정답이 수나 행렬 하나로 정해지게 한다.${GEN_TYPES.includes('fill') ? ' 빈칸 채우기는 빈칸마다 강의 노트로 답이 하나로 정해지는 짧은 조각(키워드, 이름, 짧은 식)만 비우고, 글자로만 비교하므로 똑같이 맞는 다른 표기(예: super(t, m)와 super(t,m)는 같음, this.x와 x처럼 다른 표기)는 ans의 그 빈칸 목록에 모두 적는다. 빈칸끼리 답이 서로 기대지 않게 한다.' : ''}
 6. 서술형은 맞는 근거가 여러 갈래(몇 개든)인 문제에서 그중 둘 이상을 요구하지 않게 한다. 모범 답안은 한 갈래로 쓰고, 똑같이 인정되는 다른 근거는 갈래마다 하나씩 alts에 적는다(개수 제한 없음). 학생이 다른 근거를 연습해야 하면 문제에서 "○○를 이용해"처럼 그 근거를 명시해 요구한다.
 7. ${MATH_RULE}${TOOL_HINT()}${CODE_GEN_RULE ? '\n' + CODE_GEN_RULE : ''}
 ${subjRules('genRules', CODE_GEN_RULE ? 9 : 8)}
@@ -1835,7 +1972,7 @@ ${siblings}
 [학생이 틀린 문제]
 ${context(q, a)}
 
-JSON 하나로만 답하라. 형식은 ${GEN_TYPES.map(t => ({ mc: '객관식', short: '단답형', open: '서술형' }[t])).join(', ')} 중 이 오답에 가장 알맞은 것으로 고른다${PROFILE.genPrefer ? ` (${PROFILE.genPrefer})` : ''}:
+JSON 하나로만 답하라. 형식은 ${GEN_TYPES.map(t => TYPE_NAME[t]).join(', ')} 중 이 오답에 가장 알맞은 것으로 고른다${PROFILE.genPrefer ? ` (${PROFILE.genPrefer})` : ''}:
 ${GEN_TYPES.map(t => GEN_SHAPE[t]).join('\n')}`;
   try {
     const r = cleanGen(await askJSON(prompt, { cache: false }));
@@ -1875,6 +2012,7 @@ $('#card').addEventListener('click', e => {
   else if (act === 'cause' && a) { a.cause = a.cause === b.dataset.k ? null : b.dataset.k; persist(a); }
   else if (act === 'grade') return grade();
   else if (act === 'submitShort' && !a) return submitShort();
+  else if (act === 'submitFill' && !a) return submitFill();
   else if (act === 'regrade' && a) return reviewWork(a, P.ui.photo || null);
   else if (act === 'hint' && !a) P.ui.hintsShown = (P.ui.hintsShown || 0) + 1;
   else if (act === 'unphoto') { if (P.ui.photoURL) URL.revokeObjectURL(P.ui.photoURL); P.ui.photo = P.ui.photoURL = null; }
@@ -1940,6 +2078,13 @@ $('#card').addEventListener('scroll', e => {
 $('#card').addEventListener('keydown', e => {
   if (e.target.classList.contains('ed-in')) return edKey(e);
   if (e.target.id === 'shortBox' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); syncDrafts(); if (!cur()) submitShort(); }
+  // 빈칸: Enter는 다음 빈칸으로, 마지막 빈칸이면 제출
+  if (e.target.classList.contains('blank') && e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault();
+    const all = [...document.querySelectorAll('#card input.blank')], i = all.indexOf(e.target);
+    if (i < all.length - 1) all[i + 1].focus();
+    else if (!cur()) submitFill();
+  }
 });
 $('#order').addEventListener('click', e => {
   const b = e.target.closest('button'); if (!b) return;
@@ -2003,7 +2148,7 @@ function renderSide() {
   const fu = [...store.genq.values()].filter(g => !disputed(g.id) && !idx.has(g.id)).length;
   const gens = store.genq.size;
   $('#review').innerHTML = `<div class="tally" style="margin:0"><div><b>${dueNow}</b>지금</div><div><b>${due1}</b>내일까지</div><div><b>${due7}</b>7일 안</div><div><b>${fu}</b>AI 대기</div></div>
-    <p class="hint" style="margin:8px 0 0">맞힌 문제는 1·3·7·16일 간격으로, 틀린 문제는 곧바로 다시 나옵니다. 5문제마다 1번은 개념 하나를 무작위로 골라 기억을 되살립니다.${gens ? ` 지금까지 AI가 만든 문제 ${gens}개.` : ''}</p>`;
+    <p class="hint" style="margin:8px 0 0">맞힌 문제는 1·3·7·16일 간격으로, 틀린 문제는 곧바로 다시 나옵니다.${RECALL_ON ? ` ${CYCLE}문제마다 1번은 개념 하나를 무작위로 골라 기억을 되살립니다.` : ''}${gens ? ` 지금까지 AI가 만든 문제 ${gens}개.` : ''}</p>`;
 
   const misses = counted().filter(isMiss);
   const cc = Object.fromEntries(Object.keys(CAUSE_LABELS).map(k => [k, 0]));
