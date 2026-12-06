@@ -56,6 +56,7 @@ Windows는 `C:\Users\<이름>\.claude\skills\study-clinic`에 받는다. Claude 
 | `references/guide-rules.md` | 이해 가이드 작성 원칙(원본, 절 구성, 상자, 자가 점검, 실습) |
 | `examples/linear_algebra_make_subject.py` | 예시: 선형대수 ch1~2 문제 은행(68문항, sympy 검증 포함). 구조만 참고하고, 안의 `PROFILE`은 그 과목에서 정한 값이라 그대로 쓰지 않는다 |
 | `examples/guide/` | 예시: 선형대수 이해 가이드 2단원(실습 1개). 형식 참고용으로 내용은 일부만 있다 |
+| `changes/` | Claude가 올린 브랜치마다 수정 내용 설명(무엇을·왜, 바뀐 파일, 확인, 남은 일) |
 | `CHANGELOG.md` | 변경 내역(받은 피드백, 판단, 바뀐 것) |
 | `CONTRIBUTING.md` | 기여 규칙. 스킬을 고치면 같은 commit에서 `CHANGELOG.md`에 기록한다 |
 | `CLAUDE.md` | 저장소에서 작업하는 Claude Code가 기여 규칙을 자동으로 읽게 한다 |
