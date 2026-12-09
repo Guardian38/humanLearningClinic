@@ -131,6 +131,9 @@ mjx-container[display="true"] { overflow-x: auto; overflow-y: hidden; }
 /* 그림 */
 figure.fig { margin: 14px 0; text-align: center; }
 figure.fig > svg, .term figure > svg { height: auto; max-width: 100%; }
+/* 그림 속 기호: <g class="svgm"><foreignObject><div>$…$</div></foreignObject> (본문과 같은 MathJax, 본문 이상 크기) */
+.svgm foreignObject { overflow: visible; }
+.svgm div { text-align: center; font-size: 17px; line-height: 26px; color: var(--fg); white-space: nowrap; }
 figure figcaption { font-size: 13.5px; color: var(--muted); line-height: 1.55; margin-top: 4px; text-align: left; }
 
 /* 용어 카드(.term#t-…)와 용어 풀이 링크(a.g). 카드의 .tname·.plain이 팝업과 용어 사전에 그대로 쓰인다 */
