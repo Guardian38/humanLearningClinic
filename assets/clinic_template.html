@@ -1017,7 +1017,9 @@ try { pref = { ...pref, ...JSON.parse(localStorage.getItem(PKEY) || '{}') }; } c
 const P = {
   scope: 'all', order: 'weak', q: null, recall: null, aid: null, view: 'card',
   done: new Set(), session: [], served: 0, servedAt: {}, genReadyAt: {}, recent: [],
-  genFor: new Set(), genErr: '', ui: {}, ctl: null, startM: null, disputedNow: 0, startTs: Date.now(), hold: {}
+  genFor: new Set(), genErr: '', ui: {}, ctl: null, startM: null, disputedNow: 0, startTs: Date.now(), hold: {},
+  // twinFor: 비슷한 새 문제를 만드는 중인 원래 문제 id, twinFail: 오늘 만들기에 실패한 원래 문제 id(같은 문제로 계속 다시 부르지 않게)
+  twinFor: new Set(), twinFail: new Set()
 };
 const FIX_GAP = 5;
 // 과목 프로필: cycle(몇 문제마다 기억 되살리기 1번), recall(false면 끔), sessionGoal(세션 목표 문제 수), photoLimit({n, of}: 연속 of문제 중 사진 풀이 문제 n개 이하)
@@ -1045,10 +1047,46 @@ function pickRecallConcept(m) {
   for (let i = 0; i < ids.length; i++) { t -= w[i]; if (t <= 0) return ids[i]; }
   return ids[ids.length - 1];
 }
+// 오늘 맞힌 문제: 그 문제의 마지막 풀이가 오늘(이 기기의 날짜)이고 힌트 없이 맞혔다(찍어서 맞힌 것 포함, 부분 정답은 틀림으로 본다)
+// 힌트를 보고 맞힌 문제는 혼자 푼 것이 아니므로 같은 날 같은 문제를 다시 내도 된다(사용자와 정함)
+const TWIN_MAX = 2;
+function sameDay(ts) { return new Date(ts).toDateString() === new Date().toDateString(); }
+function solvedToday(q, idx) { const h = idx.get(q.id), l = h && h[h.length - 1]; return !!(l && sameDay(l.ts) && !isMiss(l) && !(l.hints > 0)); }
+// 오늘 맞힌 문제 q 대신 낼, 아직 풀지 않은 비슷한 새 문제(AI가 만든 것)
+// any가 아니면 지금 화면의 문제와 수정 대기(P.hold) 중인 문제는 뺀다. any면 있기만 하면 돌려준다(또 만들지 않으려고)
+function readyTwin(q, idx, any) {
+  const curId = P.q ? P.q.id : null;
+  return [...store.genq.values()].find(g => g.variant && g.src === q.id && !idx.has(g.id) && !disputed(g.id)
+    && (any || (g.id !== curId && !(P.hold[g.id] > P.served)))) || null;
+}
+// 출제 순서가 오늘 맞힌 문제를 다시 고르면 같은 문제를 내지 않는다.
+// 그 문제의 비슷한 새 문제가 준비돼 있으면 그것을 내고, 없으면 만들기를 요청하고 그 문제를 빼고 다시 고른다.
 function pickNext() {
+  const idx = byQ(), skip = new Set();
+  for (;;) {
+    const r = pickFrom(skip);
+    if (!r.q || !solvedToday(r.q, idx)) {
+      if (!r.q && !r.recall && skip.size) {
+        const making = P.twinFor.size > 0;
+        r.note = making ? '오늘 맞힌 문제만 남았습니다. 같은 문제는 오늘 다시 내지 않고, 비슷한 새 문제를 만들고 있습니다. 다 만들면 바로 나옵니다.'
+          : aiOn() ? '오늘 맞힌 문제만 남았습니다. 같은 문제는 오늘 다시 내지 않습니다. 비슷한 새 문제를 만들지 못했으니 범위를 넓히거나 내일 다시 풀어 보세요.'
+          : '오늘 맞힌 문제만 남았습니다. 같은 문제는 오늘 다시 내지 않고, 지금은 Claude를 쓸 수 없어 비슷한 새 문제도 만들 수 없습니다. 범위를 넓히거나 내일 다시 풀어 보세요.';
+      }
+      return r;
+    }
+    const twin = readyTwin(r.q, idx);
+    if (twin) return { q: twin, why: '오늘 맞힌 문제의 비슷한 새 문제', note: r.note };
+    // 풀지 않은 새 문제가 이미 있는데 지금만 낼 수 없는 것이면 또 만들지 않는다
+    // 동시에 만드는 수는 TWIN_MAX개까지(맞힌 문제가 많은 범위에서 사용 한도를 한꺼번에 쓰지 않게)
+    if (!readyTwin(r.q, idx, true) && P.twinFor.size < TWIN_MAX) genTwin(r.q, idx);
+    skip.add(r.q.id);
+  }
+}
+function pickFrom(skip) {
   const m = mastery(), idx = byQ(), now = Date.now();
   const curId = P.q ? P.q.id : null;
-  const avail = allQ().filter(q => inScope(q) && !disputed(q.id) && q.id !== curId);
+  // 비슷한 새 문제(variant)는 원래 문제 대신 낼 때만 쓰므로, 풀기 전에는 일반 출제에서 뺀다
+  const avail = allQ().filter(q => inScope(q) && !disputed(q.id) && q.id !== curId && !skip.has(q.id) && !(q.variant && !idx.has(q.id)));
   // 범위가 좁아 낼 문제가 수정 대기 문제뿐이면 대기를 무시한다
   const ready = avail.filter(q => !(P.hold[q.id] > P.served));
   let pool = ready.length ? ready : avail;
@@ -1130,7 +1168,7 @@ function syncDrafts() {
 
 /* ---------- 카드 조각 ---------- */
 function followupNote(a) {
-  const ready = [...store.genq.values()].some(g => g.from === a.id);
+  const ready = [...store.genq.values()].some(g => g.from === a.id && !g.variant);
   if (ready) return '<p class="hint" style="margin:10px 0 0">이 오답을 겨냥한 AI 후속 문제가 준비됐습니다. 2~3문제 뒤에 나옵니다.</p>';
   if (P.genFor.has(a.id)) return '<p class="think" style="margin:10px 0 0">후속 문제를 만드는 중입니다…</p>';
   if (!aiOn()) return '';
@@ -1398,7 +1436,8 @@ function objectionHTML(q, a) {
 function renderCard() {
   if (P.view === 'summary') return renderSummary();
   const q = P.q, cid = P.recall;
-  if (!q && !cid) { if (booted) paint($('#card'), '<p class="empty">이 범위에 낼 수 있는 문제가 없습니다. 범위를 넓히거나 제외한 문제를 되돌려 보세요.</p>'); return; }
+  // 오늘 맞힌 문제만 남은 경우 등은 pickNext가 준 안내(P.ui.note)를 보여 준다
+  if (!q && !cid) { if (booted) paint($('#card'), `<p class="empty">${esc(P.ui.note || '이 범위에 낼 수 있는 문제가 없습니다. 범위를 넓히거나 제외한 문제를 되돌려 보세요.')}</p>`); return; }
   const a = cur(), wtxt = P.ui.why;
   const concept = cid || q.concept, w = q ? q.u : unitOf(cid);
   let h = `<div class="qhead">`;
@@ -1765,7 +1804,8 @@ function applyFix() {
 function maybeAutoGen() {
   const a = cur();
   if (!a || !pref.autoGen || !aiOn() || !isMiss(a) || disputed(a.qid)) return;
-  if (P.genFor.has(a.id) || [...store.genq.values()].some(g => g.from === a.id)) return;
+  // 비슷한 새 문제(variant)는 오답 후속 문제가 아니므로 이미 만들었는지 볼 때 뺀다
+  if (P.genFor.has(a.id) || [...store.genq.values()].some(g => g.from === a.id && !g.variant)) return;
   genFollowup(a);
 }
 const GEN_TYPES = PROFILE.genTypes || ['mc', 'open'];
@@ -1774,11 +1814,12 @@ const GEN_SHAPE = {
   short: '{"t":"short","q":"문제","ans":"정답(수는 -15나 1/2, 행렬은 [1 2; 3 4] 꼴. LaTeX·$ 없이, 빼기는 키보드의 - 로)","e":"풀이 과정 2~5문장","hints":["첫 힌트(방향만)","둘째 힌트(핵심 단계)"],"work":"손으로 3단계 넘게 계산해야 하면 \"photo\", 아니면 \"text\""}',
   open: '{"t":"open","q":"문제","a":"모범 답안 2~4문장(근거 한 갈래로)","alts":["똑같이 인정되는 다른 근거로 쓴 답안. 갈래마다 하나씩, 몇 개든(없으면 빈 배열)"],"hints":["힌트 하나"]}'
 };
-function cleanGen(r) {
+// types: 받을 형식. 비슷한 새 문제는 원래 문제와 같은 형식만 받는다(genTypes에 없는 형식이어도)
+function cleanGen(r, types) {
   if (!r || typeof r !== 'object') return null;
   const s = x => typeof x === 'string' ? x.trim() : '';
   const hints = Array.isArray(r.hints) ? r.hints.map(s).filter(Boolean).slice(0, 2) : [];
-  if (!GEN_TYPES.includes(r.t)) return null;
+  if (!(types || GEN_TYPES).includes(r.t)) return null;
   if (r.t === 'open') {
     const alts = Array.isArray(r.alts) ? r.alts.map(s).filter(Boolean) : [];
     if (!s(r.q) || !s(r.a)) return null;
@@ -1806,6 +1847,15 @@ const CAUSE_DIR = {
   dunno: '학생이 풀지 못하고 "모르겠음"을 눌러 정답과 설명을 읽었다. 설명한 핵심을 실제로 이해했는지 확인하는 문제를, 원래 문제보다 한 단계 쉽게 낸다.',
   none: '같은 개념을 다른 각도에서 묻는 문제.'
 };
+// AI가 적은 출력은 믿지 않고 모범 코드를 실제로 실행해 의도한 출력을 만든다. 모범 코드가 실패하면 문제를 버린다
+// (후속 문제와 비슷한 새 문제가 함께 쓰도록 genFollowup에서 빼냄)
+async function checkGenRun(r) {
+  if (!r.run) return;
+  const res = await runCode(r.run.sol, r.run.stdin);
+  if (res.unavailable) delete r.run;
+  else if (res.timeout || res.err && !res.out) throw { code: 'bad_question' };
+  else r.run.out = res.out;
+}
 async function genFollowup(a) {
   const q = getQ(a.qid); if (!q) return;
   P.genFor.add(a.id); P.genErr = ''; renderControls(); if (P.aid === a.id) renderCard();
@@ -1848,13 +1898,7 @@ ${GEN_TYPES.map(t => GEN_SHAPE[t]).join('\n')}`;
   try {
     const r = cleanGen(await askJSON(prompt, { cache: false }));
     if (!r) throw { code: 'bad_question' };
-    if (r.run) {
-      // AI가 적은 출력은 믿지 않고 모범 코드를 실제로 실행해 의도한 출력을 만든다. 모범 코드가 실패하면 문제를 버린다
-      const res = await runCode(r.run.sol, r.run.stdin);
-      if (res.unavailable) delete r.run;
-      else if (res.timeout || res.err && !res.out) throw { code: 'bad_question' };
-      else r.run.out = res.out;
-    }
+    await checkGenRun(r);
     const g = { id: 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), gen: true, from: a.id, src: a.qid, concept: q.concept, u: q.u, cause: a.cause || null, misconception: a.probe && a.probe.misconception || null, ts: Date.now(), ...r };
     P.genReadyAt[g.id] = P.served + 2;
     persist(g, 'genq');
@@ -1864,6 +1908,58 @@ ${GEN_TYPES.map(t => GEN_SHAPE[t]).join('\n')}`;
   P.genFor.delete(a.id);
   renderControls();
   if (P.aid === a.id) renderCard();
+}
+
+/* ---------- 오늘 맞힌 문제의 비슷한 새 문제 ---------- */
+// 오늘 힌트 없이 맞힌 문제를 출제 순서가 다시 고르면, 같은 문제 대신 같은 개념·같은 형식의 새 문제를 만들어 낸다.
+// 원래 문제마다 한 번에 하나만 만들고, 실패하면 오늘은 그 문제로 다시 부르지 않는다(사용 한도를 아끼려고).
+async function genTwin(q, idx) {
+  if (!aiOn() || P.twinFor.has(q.id) || P.twinFail.has(q.id)) return;
+  const h = idx.get(q.id), a = h && h[h.length - 1];
+  if (!a) return;
+  P.twinFor.add(q.id); renderControls();
+  const siblings = allQ().filter(x => x.concept === q.concept && x.id !== q.id).slice(0, 25).map(x => `- ${PT(x, x.q).slice(0, 140)}`).join('\n') || '(없음)';
+  const fixed = [...store.fixes.values()].sort((x, y) => y.ts - x.ts).slice(0, 10)
+    .map(f => `- ${f.changes || '수정됨'} (학생 이의: ${String(f.objection || '').slice(0, 160)})`).join('\n') || '(없음)';
+  const prompt = `${ROLE}
+학생이 오늘 아래 문제를 맞혔다. 같은 문제를 오늘 다시 내지 않고, 대신 비슷한 유형의 새 문제를 1개 만들어라.
+
+반드시 지킬 규칙:
+${COMMON_RULES.map((r, i) => `${i + 1}. ${r}`).join('\n')}
+4. 같은 개념, 같은 형식(${{ mc: '객관식', short: '단답형', open: '서술형' }[q.t]}), 비슷한 난이도로 묻는다. 묻는 능력은 같게 두고 수치, 상황, 예시, 보기를 바꾼다. 원래 문제를 표현만 바꿔 되풀이하거나 정답이 같게 만들지 않는다. 아래 기존 문제와도 겹치지 않게 한다.
+5. 객관식은 보기 4개, 정답은 정확히 하나. 오답 보기는 흔한 오해에서 나온 그럴듯한 것으로 하고, 정답의 위치를 무작위로 정한다. 단답형은 정답이 수나 행렬 하나로 정해지게 한다.
+6. 서술형은 맞는 근거가 여러 갈래(몇 개든)인 문제에서 그중 둘 이상을 요구하지 않게 한다. 모범 답안은 한 갈래로 쓰고, 똑같이 인정되는 다른 근거는 갈래마다 하나씩 alts에 적는다(개수 제한 없음).
+7. ${MATH_RULE}${TOOL_HINT()}${CODE_GEN_RULE ? '\n' + CODE_GEN_RULE : ''}
+${subjRules('genRules', CODE_GEN_RULE ? 9 : 8)}
+
+[학생 이의로 바로잡은 정답·해설: 같은 잘못을 되풀이하지 마라]
+${fixed}
+
+[이 개념의 기존 문제]
+${siblings}
+
+[학생이 오늘 맞힌 문제]
+${context(q, a)}
+
+JSON 하나로만 답하라. 형식:
+${GEN_SHAPE[q.t]}`;
+  let ok = false;
+  try {
+    const r = cleanGen(await askJSON(prompt, { cache: false }), [q.t]);
+    if (!r) throw { code: 'bad_question' };
+    await checkGenRun(r);
+    // variant: 원래 문제(src) 대신 낼 새 문제라는 표시. 기록 형식은 필드 추가만 한다
+    const g = { id: 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6), gen: true, variant: true, from: a.id, src: q.id, concept: q.concept, u: q.u, ts: Date.now(), ...r };
+    persist(g, 'genq');
+    ok = true;
+  } catch (e) {
+    P.twinFail.add(q.id);
+    P.genErr = aiError(e) ? '비슷한 새 문제를 만들지 못했습니다. ' + aiError(e) : '';
+  }
+  P.twinFor.delete(q.id);
+  // 낼 문제가 없어 기다리던 중이면 바로 다음 문제를 고른다(만들었으면 그 문제가, 실패했으면 안내가 나온다)
+  if (booted && !P.q && !P.recall && P.view === 'card') next();
+  else renderControls();
 }
 
 /* ---------- 이벤트 ---------- */
@@ -1978,6 +2074,8 @@ function renderControls() {
   let t = s.length ? `이번에 ${s.length}${PROFILE.sessionGoal ? '/' + PROFILE.sessionGoal : ''}문제 · 정답 ${ok}` : '';
   if (PROFILE.sessionGoal && s.length >= PROFILE.sessionGoal) t += ' · 오늘 목표 달성, 세션 요약을 보세요';
   if (P.genFor.size) t += (t ? ' · ' : '') + '후속 문제 만드는 중…';
+  // 오늘 맞힌 문제 대신 낼 비슷한 새 문제를 만드는 중
+  if (P.twinFor.size) t += (t ? ' · ' : '') + '비슷한 새 문제 만드는 중…';
   if (P.genErr) t += (t ? ' · ' : '') + P.genErr;
   $('#session').textContent = t;
   $('#sumBtn').textContent = P.view === 'summary' ? '문제로 돌아가기' : '세션 요약';
@@ -2011,7 +2109,7 @@ function renderSide() {
   const fu = [...store.genq.values()].filter(g => !disputed(g.id) && !idx.has(g.id)).length;
   const gens = store.genq.size;
   $('#review').innerHTML = `<div class="tally" style="margin:0"><div><b>${dueNow}</b>지금</div><div><b>${due1}</b>내일까지</div><div><b>${due7}</b>7일 안</div><div><b>${fu}</b>AI 대기</div></div>
-    <p class="hint" style="margin:8px 0 0">맞힌 문제는 1·3·7·16일 간격으로, 틀린 문제는 곧바로 다시 나옵니다. 5문제마다 1번은 개념 하나를 무작위로 골라 기억을 되살립니다.${gens ? ` 지금까지 AI가 만든 문제 ${gens}개.` : ''}</p>`;
+    <p class="hint" style="margin:8px 0 0">맞힌 문제는 1·3·7·16일 간격으로, 틀린 문제는 곧바로 다시 나옵니다. 오늘 힌트 없이 맞힌 문제는 오늘 다시 나오지 않고, 다시 낼 차례가 되면 AI가 만든 비슷한 새 문제가 대신 나옵니다. 5문제마다 1번은 개념 하나를 무작위로 골라 기억을 되살립니다.${gens ? ` 지금까지 AI가 만든 문제 ${gens}개.` : ''}</p>`;
 
   const misses = counted().filter(isMiss);
   const cc = Object.fromEntries(Object.keys(CAUSE_LABELS).map(k => [k, 0]));
