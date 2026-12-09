@@ -32,6 +32,26 @@ LECTURE_REF = re.compile(r"(?:식|수식|알고리즘|그림|표|예제|정리|�
 BARE_EQNO = re.compile(r"(?<![\w)])\(\d+\.\d+\)(?!\s*[,^_])")
 
 
+INLINE_MATH = re.compile(r"(?<![\\$])\$(?!\$)([^$]+?)(?<!\\)\$")
+SENTENCE_END = re.compile(r"(?<=[.?!])\s+|(?<=다\.)|(?<=요\.)|<br\s*/?>")
+# 한 문장에 등호 식이 이만큼 있으면 블록으로 빼라고 경고한다
+EQ_PER_SENTENCE = 3
+
+
+def math_layout_warn(s):
+    """문장 안 수식이 블록으로 빠져야 하는 꼴이면 경고 문구를, 아니면 None을 돌려준다."""
+    s = re.sub(r"<(pre|code)[^>]*>[\s\S]*?</\1>", "", s, flags=re.I)
+    s = re.sub(r"\$\$[\s\S]*?\$\$", " ", s)
+    for m in INLINE_MATH.finditer(s):
+        if "\\begin{" in m.group(1):
+            return f"행렬·정렬 수식이 문장 안($…$)에 있습니다. 문장에서 빼서 $$…$$ 블록으로 두세요: ${m.group(1)[:40]}$"
+    for sent in SENTENCE_END.split(s):
+        eqs = [m.group(1) for m in INLINE_MATH.finditer(sent or "") if re.search(r"(?<![<>!\\])=", m.group(1))]
+        if len(eqs) >= EQ_PER_SENTENCE:
+            return f"한 문장에 등호 식이 {len(eqs)}개 이어져 있습니다. $$\\begin{{aligned}}…$$ 블록으로 빼고 설명과 나누세요: {sent.strip()[:60]}"
+    return None
+
+
 def validate(d):
     errs, warns = [], []
     for k in ("title", "role", "units", "concepts", "questions"):
@@ -103,6 +123,15 @@ def validate(d):
                     warns.append(f"{tag}: <pre> 안의 '<'는 HTML 태그로 읽힙니다. 코드의 <, >, &는 &lt; &gt; &amp;로 쓰세요: {code[:50]}")
             if len(re.findall(r"(?<!\\)\$", re.sub(r"<(pre|code)[^>]*>[\s\S]*?</\1>", "", s, flags=re.I))) % 2:
                 warns.append(f"{tag}: '$' 개수가 홀수라 수식이 깨질 수 있습니다: {s[:50]}")
+                break
+        # 식과 문장 나누기(question-rules.md 1절 7번). 보기·힌트는 한 줄이라 보지 않는다
+        prose = [q.get("q", "")] + [q.get("e", "") if t in ("mc", "short") else q.get("a", "")] + (q.get("alts") or [])
+        for s in prose:
+            if not isinstance(s, str):
+                continue
+            w = math_layout_warn(s)
+            if w:
+                warns.append(f"{tag}: {w}")
                 break
         f = q.get("fig")
         if f is not None:
