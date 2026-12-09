@@ -975,11 +975,13 @@ function verdictOf(a) { return a.override || (a.grade && a.grade.verdict) || nul
 const HINT_F = [1, 0.75, 0.5];
 function credit(a) {
   const h = HINT_F[Math.min(a.hints || 0, 2)];
-  if (a.kind === 'mc') return (a.correct ? (a.guessed ? 0.5 : 1) : 0) * h;
+  // "찍어서 맞혔어요"를 누른 객관식은 틀림(0점)으로 본다(사용자와 정함, 예전에는 0.5)
+  if (a.kind === 'mc') return (a.correct && !a.guessed ? 1 : 0) * h;
   const v = verdictOf(a); return (v === 'correct' ? 1 : v === 'partial' ? 0.5 : 0) * h;
 }
 function graded(a) { return a.kind === 'mc' || !!verdictOf(a); }
-function isMiss(a) { return a.kind !== 'recall' && graded(a) && (a.kind === 'mc' ? !a.correct : verdictOf(a) !== 'correct'); }
+// 찍어서 맞힌 객관식도 틀린 문제처럼 원인·후속 문제·곧 다시 출제 대상이 된다
+function isMiss(a) { return a.kind !== 'recall' && graded(a) && (a.kind === 'mc' ? !a.correct || !!a.guessed : verdictOf(a) !== 'correct'); }
 // 정답이 바뀐 수정 문제는 수정 전 풀이를 숙련도에서 뺀다
 // 단, 이의 제기로 다시 채점해 고친 정답으로도 맞은 풀이(keep)는 남긴다
 function stale(a) { const f = store.fixes.get(a.qid); return !!(f && f.reset && a.ts < f.ts && !(f.keep || []).includes(a.id)); }
@@ -1047,7 +1049,7 @@ function pickRecallConcept(m) {
   for (let i = 0; i < ids.length; i++) { t -= w[i]; if (t <= 0) return ids[i]; }
   return ids[ids.length - 1];
 }
-// 오늘 맞힌 문제: 그 문제의 마지막 풀이가 오늘(이 기기의 날짜)이고 힌트 없이 맞혔다(찍어서 맞힌 것 포함, 부분 정답은 틀림으로 본다)
+// 오늘 맞힌 문제: 그 문제의 마지막 풀이가 오늘(이 기기의 날짜)이고 힌트 없이 맞혔다(찍어서 맞힌 것과 부분 정답은 틀림으로 본다)
 // 힌트를 보고 맞힌 문제는 혼자 푼 것이 아니므로 같은 날 같은 문제를 다시 내도 된다(사용자와 정함)
 const TWIN_MAX = 2;
 function sameDay(ts) { return new Date(ts).toDateString() === new Date().toDateString(); }
@@ -1281,7 +1283,8 @@ function mcBody(q, a) {
   let h = hintsHTML(q, a) + `<div class="opts">${opts}</div>`;
   if (a) {
     h += `<div class="panel ${a.correct ? 'ok' : 'bad'}"><span class="lbl">${a.correct ? '정답입니다' : '정답은 ' + LETTERS[q.a]}</span>${T(q, q.e || '')}</div>`;
-    if (a.correct) h += `<div class="row"><button type="button" class="btn small" data-act="guess" aria-pressed="${!!a.guessed}">${a.guessed ? '찍어서 맞힘으로 기록됨 (취소)' : '찍어서 맞혔어요'}</button><span class="hint">찍어서 맞힌 문제는 절반만 인정해 다시 나옵니다.</span></div>`;
+    // 찍어서 맞힘은 틀림으로 기록해 곧 다시 낸다(틀린 문제처럼 3문제 뒤)
+    if (a.correct) h += `<div class="row"><button type="button" class="btn small" data-act="guess" aria-pressed="${!!a.guessed}">${a.guessed ? '찍어서 맞힘 · 틀림으로 기록됨 (취소)' : '찍어서 맞혔어요'}</button><span class="hint">찍어서 맞힌 문제는 틀림으로 기록해 틀린 문제처럼 곧 다시 나옵니다.</span></div>`;
     h += causeHTML(a);
   }
   return h;
@@ -1968,7 +1971,8 @@ $('#card').addEventListener('click', e => {
   syncDrafts();
   const act = b.dataset.act, q = P.q, a = cur();
   if (act === 'pick' && !a) { const i = +b.dataset.i; newAttempt({ pick: i, correct: i === q.a, guessed: false }); }
-  else if (act === 'guess' && a) { a.guessed = !a.guessed; persist(a); }
+  // 찍어서 맞힘을 누르면 틀린 원인을 "찍음"으로 채우고, 취소하면 그 원인도 지운다
+  else if (act === 'guess' && a) { a.guessed = !a.guessed; if (a.guessed && !a.cause) a.cause = 'guess'; else if (!a.guessed && a.cause === 'guess') a.cause = null; persist(a); }
   else if (act === 'dunno' && q && !a) {
     const base = q.t === 'mc' ? { pick: -1, correct: false, guessed: false } : { answer: '', correct: false, grade: { by: 'dunno', verdict: 'wrong' }, override: null };
     const na = newAttempt({ ...base, dunno: true, cause: 'dunno' });
