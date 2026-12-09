@@ -25,6 +25,11 @@ KNOWN_RUNNERS = {"js", "pyodide"}
 # 페이지의 parseAns가 읽는 꼴: 수, 분수, 소수, [1 2; 3 4], (1, 2, 3), "x = 3"
 ANS_OK = re.compile(r"^(?:[^=]*=\s*)?[\[(]?\s*-?\d+(?:[./]-?\d+)?(?:[\s,;]+-?\d+(?:[./]-?\d+)?)*\s*[\])]?$")
 DEPENDENT = re.compile(r"위 문제|앞 문제|앞의 (예제|문제|실험)|같은 조건|같은 행렬|이전 문제")
+# 강의 자료의 번호 참조(question-rules.md 1절 1번). 문제·보기·힌트에 있으면 오류. 해설(e)은 검사하지 않는다
+# build_guide.py의 LECTURE_REF와 같게 유지한다
+LECTURE_REF = re.compile(r"(?:식|수식|알고리즘|그림|표|예제|정리|정의)\s*\(?\d+[.-]\d+\)?|라인\s*\d+")
+# 이름 없이 괄호만 남은 식 번호 "(5.23)". 좌표·소수와 헷갈릴 수 있어 경고만 한다($…$ 수식 밖만 본다)
+BARE_EQNO = re.compile(r"(?<![\w)])\(\d+\.\d+\)(?!\s*[,^_])")
 
 
 def validate(d):
@@ -107,6 +112,17 @@ def validate(d):
                 errs.append(f"{tag}: fig.alt(그림 설명)가 없습니다. Claude는 채점·검토 때 이 설명으로만 그림을 압니다")
         if DEPENDENT.search(q.get("q", "")):
             warns.append(f"{tag}: 다른 문제에 기대는 표현이 있는지 확인하세요: {q['q'][:60]}")
+        shown = [q.get("q")] + list(q.get("o") or []) + list(q.get("hints") or [])
+        for s in shown:
+            if not isinstance(s, str):
+                continue
+            m = LECTURE_REF.search(s)
+            if m:
+                errs.append(f"{tag}: 문제·보기·힌트에 강의 자료 번호 '{m.group(0)}'가 있습니다. 번호 대신 식·조건·절차를 문제 안에 직접 적으세요(번호는 해설에만): {s[:60]}")
+                continue
+            m = BARE_EQNO.search(re.sub(r"\$[^$]*\$", "", s))
+            if m:
+                warns.append(f"{tag}: 식 번호로 보이는 '{m.group(0)}'가 있습니다. 식 번호면 지우세요: {s[:60]}")
         run = q.get("run")
         if q.get("code") or run is not None:
             if not (d.get("profile") or {}).get("code"):

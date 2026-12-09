@@ -47,6 +47,9 @@ sys.path.insert(0, HERE)
 from build_summary import shared_parts  # noqa: E402  코드 색 규칙의 원본은 클리닉 템플릿 하나
 
 KEY_OK = re.compile(r"^[\w.-]+$")
+# 강의 자료의 번호 참조. 자가 점검 문제 글·보기에 쓰지 않는다(build_clinic.py의 LECTURE_REF와 같게 유지)
+LECTURE_REF = re.compile(r"(?:식|수식|알고리즘|그림|표|예제|정리|정의)\s*\(?\d+[.-]\d+\)?|라인\s*\d+")
+BARE_EQNO = re.compile(r"(?<![\w)])\(\d+\.\d+\)(?!\s*[,^_])")
 
 
 class Scan(HTMLParser):
@@ -193,6 +196,15 @@ def main():
                     continue  # 처음 나온 절이 그 개념의 본 절
                 text = re.sub(r"\s+", " ", h["text"]).strip()
                 cmap[cid] = {"label": f"{tag} · {text}", "anchor": f"c-{cid}"}
+        # 자가 점검의 문제 글·보기에 강의 자료 번호가 있으면 오류(question-rules.md 1절 1번, build_clinic.py와 같은 식)
+        for m in re.finditer(r'<div class="qtext">([\s\S]*?)</div>\s*(<ol>[\s\S]*?</ol>)?', body):
+            shown = m.group(1) + " " + (m.group(2) or "")
+            ref = LECTURE_REF.search(shown)
+            ln = body.count("\n", 0, m.start()) + 1
+            if ref:
+                errs.append(f"{tag} {ln}행 자가 점검: 강의 자료 번호 '{ref.group(0)}'가 있습니다. 번호 대신 식·조건을 문제 안에 직접 적으세요(번호는 해설에만)")
+            elif BARE_EQNO.search(re.sub(r"\$[^$]*\$", "", shown)):
+                warns.append(f"{tag} {ln}행 자가 점검: 식 번호로 보이는 '{BARE_EQNO.search(re.sub(r'[$][^$]*[$]', '', shown)).group(0)}'가 있습니다. 식 번호면 지우세요")
         qids = [q["id"] for q in sc.qs if q["id"]]
         if len(set(qids)) != len(qids):
             errs.append(f"{tag}: 자가 점검 data-id가 겹칩니다: {sorted({x for x in qids if qids.count(x) > 1})}")
