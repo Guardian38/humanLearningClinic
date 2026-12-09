@@ -102,7 +102,7 @@ def validate(d):
             keys = ans if isinstance(ans, list) else [ans]
             if not keys or not all(isinstance(k, str) and k.strip() for k in keys):
                 errs.append(f"{tag}: 단답형 정답(ans)은 문자열이나 문자열 목록이어야 합니다")
-            elif not all(ANS_OK.match(k.strip()) for k in keys):
+            elif not all(ANS_OK.match(re.sub(r"[−‐-―﹣－]", "-", k.strip())) for k in keys):
                 warns.append(f"{tag}: 정답 {keys}가 수·행렬 꼴이 아니라 글자 그대로 비교합니다")
             if not q.get("e"):
                 warns.append(f"{tag}: 풀이·해설(e)이 없습니다")
