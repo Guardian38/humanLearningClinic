@@ -105,6 +105,8 @@ select, .btn, .seg button {
 .qhead .concept { background: var(--surface-2); border-radius: 6px; padding: 1px 8px; }
 .qhead .why { margin-left: auto; }
 .stem { margin: 8px 0 14px; font-weight: 500; font-size: 1.04rem; }
+/* 블록 수식($$…$$): 넓은 행렬·연립방정식은 화면 밖으로 넘치지 않고 가로로 스크롤한다 */
+mjx-container[display="true"] { display: block; max-width: 100%; overflow-x: auto; overflow-y: hidden; margin: .5em 0 !important; padding: 2px 0; }
 pre { margin: 8px 0; padding: 10px 12px; border-radius: 6px; background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--border); overflow-x: auto; white-space: pre; tab-size: 4; font-family: var(--font-mono); font-size: .88rem; font-weight: 400; line-height: 1.5; }
 code { font-family: var(--font-mono); font-size: .92em; }
 /* VS Code 기본값처럼 합자를 끈다(=== 가 ≡ 로 보이지 않게) */
@@ -621,7 +623,7 @@ function paint(el, html) {
 }
 
 /* ---------- 과목 공통 출제 규칙과 과목별 규칙 ---------- */
-const MATH_RULE = '수식은 $…$ 안에 LaTeX로 쓴다(예: $x_1$, $A^{-1}$, $\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix}$). JSON 문자열 안에서는 역슬래시를 두 번(\\\\) 써서 이스케이프한다. 코드는 ```로 감싼 코드 블록(줄바꿈은 \\n, 들여쓰기는 공백)으로, 짧은 코드 조각은 `…`로 쓴다. 그 밖의 HTML(<pre> 포함)과 마크다운은 쓰지 않는다.';
+const MATH_RULE = '수식은 LaTeX로 쓴다. 문장 안에는 기호 이름이나 아주 짧은 식만 $…$로 두고(예: $x_1$, $A^{-1}$, $k$), 행렬·연립방정식·여러 단계 계산·등호가 든 긴 식은 문장에서 빼서 $$…$$ 블록으로 따로 둔다(예: 설명 문장 뒤에 $$A=\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix}$$, 이어서 다음 설명). 한 문장에 식을 여러 개 이어 붙이지 않고 "설명 → 식 블록 → 설명" 순서로 쓴다. JSON 문자열 안에서는 역슬래시를 두 번(\\\\) 써서 이스케이프한다. 코드는 ```로 감싼 코드 블록(줄바꿈은 \\n, 들여쓰기는 공백)으로, 짧은 코드 조각은 `…`로 쓴다. 그 밖의 HTML(<pre> 포함)과 마크다운은 쓰지 않는다.';
 const COMMON_RULES = [
   '문제는 그 자체로 완결되어야 한다. "위 문제", "앞의 예제", "같은 조건에서" 같은 표현을 쓰지 말고, 풀이에 필요한 수치와 조건을 문제 안에 모두 적는다. 강의 노트에서 빌려 올 수 있는 것은 식(번호가 아닌 식 그 자체), 기호, 용어, 설명뿐이다. 문제·보기·힌트에 식 번호("식 (6.1)"), 알고리즘·그림·표·예제 번호("알고리즘 5-11", "그림 6-6"), 라인 번호를 쓰지 않는다. 이름과 함께여도 쓰지 않고, 필요한 식·조건·절차는 문제 안에 직접 적는다. 번호는 해설의 근거로만 쓸 수 있다.',
   '아래 강의 노트만으로 정답을 하나로 확정할 수 있어야 한다. 노트 범위를 벗어나지 않고, 노트에 없는 용어나 이름을 만들어 쓰지 않는다.',
