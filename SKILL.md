@@ -5,7 +5,12 @@ description: 강의 자료(요약 노트, 슬라이드, 연습문제)로 과목�
 
 # 과목 공부 자료 만들기 (요약본 · 이해 가이드 · 약점 클리닉)
 
-스킬을 고치면 먼저 `CONTRIBUTING.md`를 읽고, 같은 commit에서 `CHANGELOG.md`에 그 형식대로 적는다. 원본 저장소는 https://github.com/Guardian38/humanLearningClinic 이고 피드백은 그 저장소의 Issues로 받는다. 이 폴더가 git 저장소면 고친 뒤 commit한다(push는 사용자에게 먼저 묻는다).
+이 스킬을 쓰다가 불편이나 버그를 발견하면 스킬 파일(`SKILL.md`, `assets/`, `scripts/`, `references/`, `examples/`)을 고치지 않는다. 다음 순서로 기록만 한다.
+
+1. 스킬 폴더의 프로젝트 메모리(`~/.claude/projects/<스킬 폴더 경로를 인코딩한 이름>/memory/`)에 이의사항을 적는다: 무엇이 불편했나, 원인 추정, 제안하는 수정.
+2. 사용자에게 알리고, 저장소에 알릴 만하면 Issue 초안을 보여 준다. 원본 저장소는 https://github.com/Guardian38/humanLearningClinic 이고 피드백은 그 저장소의 Issues로 받는다.
+
+스킬 수정과 commit은 사용자가 그 수정을 명시적으로 요청했을 때만 하고, push는 그때도 먼저 묻는다. 고칠 때는 먼저 `CONTRIBUTING.md`를 읽고, 같은 commit에서 `CHANGELOG.md`에 그 형식대로 적는다.
 
 클리닉은 템플릿 하나(`assets/clinic_template.html`)와 과목 데이터(JSON)로 만든다. 엔진(숙련도, 복습 간격, 출제 비율, Claude 기능, 이의 제기, 기록 저장)은 과목과 무관하고, 과목마다 바뀌는 것은 데이터뿐이다. 이해 가이드도 같은 방식이다: 틀(`assets/guide_template.html`)은 하나이고, 과목마다 쓰는 것은 단원별 본문 조각이다.
 
