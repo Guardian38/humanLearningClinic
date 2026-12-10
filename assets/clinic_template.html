@@ -260,6 +260,8 @@ table.tb tr.added td:not(.ctl), table.tb .addc { border-style: dashed; }
 .tbp { color: var(--accent); }
 .tbp[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
 .tbc:focus-visible, .tbp:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tbs { font: inherit; font-size: .9rem; color: var(--fg); background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 2px 4px; max-width: 18em; }
+.tbs:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .tbx { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: .95rem; padding: 0 2px; }
 .tbx:hover { color: var(--bad); }
 .photo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
@@ -1462,6 +1464,8 @@ function tbGridHTML(q, st, res, opt = {}) {
     if (tbGiven(spec)) return `<${tag} class="given${addc}">${T(q, String(spec))}</${tag}>`;
     const key = tbKey(spec), lbl = `${r < 0 ? '머리 줄' : r + 1 + '번째 줄'} ${c + 1}번째 칸`;
     if (edit) {
+      // 값이 길거나 많으면 눌러서 돌리기 어려우므로 고르기 상자로 낸다
+      if (ch && r >= 0 && tbSelect(ch)) return `<${tag} class="${addc}"><select class="tbs" data-tb="1" data-r="${r}" data-c="${c}" aria-label="${lbl}"><option value=""${val ? '' : ' selected'}>고르기</option>${ch.map(x => `<option${x === val ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></${tag}>`;
       if (ch && r >= 0) return `<${tag} class="${addc}"><button type="button" class="tbc" data-tb="1" data-r="${r}" data-c="${c}" data-v="${esc(val)}" aria-label="${lbl}">${esc(val) || '·'}</button></${tag}>`;
       const x = r < 0 && c >= nc0 ? `<button type="button" class="tbx" data-act="tbdelc" data-c="${c}" aria-label="이 열 지우기" title="이 열 지우기">×</button>` : '';
       return `<${tag} class="${addc}"><input type="text" class="tbi" data-tb="1" data-r="${r}" data-c="${c}" value="${esc(val)}" style="width:${tbColW(q, st, c)}ch"${spec && spec.ph ? ` placeholder="${esc(spec.ph)}"` : r < 0 && c >= nc0 ? ' placeholder="열 이름"' : ''} autocomplete="off" spellcheck="false" aria-label="${lbl}">${x}</${tag}>`;
@@ -1521,10 +1525,11 @@ function tbResText(res) {
   if (res.pick != null) p.push(res.pick ? '고른 줄 맞음' : '고른 줄 틀림');
   return p.join(', ');
 }
+const tbSelect = ch => ch.length > 3 || ch.some(x => [...x].length > 2);
 const tbHelp = q => {
   const t = q.table;
   if (t.help) return t.help;
-  let s = t.choices ? `빈칸을 누르면 ${t.choices.join(' → ')} → 빈칸 순서로 바뀝니다. 칸을 고른 뒤 키보드로 값의 첫 글자를 누르면 넣고 아래 칸으로 갑니다(방향키로 이동, Backspace로 지우기).`
+  let s = t.choices && tbSelect(t.choices) ? '빈칸마다 목록에서 알맞은 것을 고르세요.' : t.choices ? `빈칸을 누르면 ${t.choices.join(' → ')} → 빈칸 순서로 바뀝니다. 칸을 고른 뒤 키보드로 값의 첫 글자를 누르면 넣고 아래 칸으로 갑니다(방향키로 이동, Backspace로 지우기).`
     : '빈칸에 직접 쓰세요. Enter나 ↑↓로 위아래 칸으로 갑니다.';
   if (t.grow && t.grow.rows) s += ' 필요하면 줄을 더하세요.';
   if (t.grow && t.grow.cols) s += ' 필요하면 열을 더하세요.';
@@ -1632,7 +1637,7 @@ function tbMove(el, dr, dc) {
   return !!n;
 }
 function tbKeydown(e) {
-  const el = e.target, q = P.q; if (!q || q.t !== 'table' || e.isComposing) return;
+  const el = e.target, q = P.q; if (!q || q.t !== 'table' || e.isComposing || el.tagName === 'SELECT') return;
   const ch = q.table.choices || [];
   if (e.key === 'ArrowUp') { e.preventDefault(); return tbMove(el, -1, 0); }
   if (e.key === 'ArrowDown' || e.key === 'Enter' && el.tagName === 'INPUT') { e.preventDefault(); return tbMove(el, 1, 0); }
@@ -2312,6 +2317,7 @@ $('#card').addEventListener('click', e => {
 });
 
 $('#card').addEventListener('change', async e => {
+  if (e.target.classList && e.target.classList.contains('tbs') && P.ui.tb) { P.ui.tb.rows[+e.target.dataset.r][+e.target.dataset.c] = e.target.value; return; }
   if (e.target.id !== 'photoIn' || !e.target.files || !e.target.files[0]) return;
   syncDrafts();
   try {
