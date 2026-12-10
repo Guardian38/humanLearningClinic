@@ -240,6 +240,30 @@ sub, sup { line-height: 0; }
 .ansline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-bottom: 8px; }
 .ansline label { font-size: .85rem; color: var(--muted); }
 .ansline input[type=text] { flex: 1; min-width: 12em; font: inherit; font-family: var(--font-mono); font-size: .92rem; color: var(--fg); background: var(--surface-2); border: 1px solid var(--border); border-radius: 8px; padding: 6px 10px; }
+/* 표 그리기(table): 주어진 칸은 흐리게, 정답 칸은 채점 뒤 맞음/틀림 색, 자유 칸(Claude 채점)은 바탕만 */
+.tbwrap { overflow-x: auto; margin: 10px 0 4px; }
+table.tb { border-collapse: collapse; font-size: .92rem; }
+table.tb th, table.tb td { border: 1px solid var(--border); padding: 3px 6px; text-align: center; height: 2.1em; min-width: 2.2em; }
+table.tb thead th { background: var(--surface-2); font-weight: 600; }
+table.tb tbody .given { color: var(--muted); }
+table.tb .ok { background: var(--ok-bg); color: var(--ok); }
+table.tb .bad { background: var(--bad-bg); color: var(--bad); }
+table.tb .bad s { opacity: .75; }
+table.tb .bad b { margin-left: 4px; color: var(--ok); }
+table.tb .tbv { white-space: pre-wrap; }
+table.tb .pk { background: var(--accent-soft); white-space: nowrap; }
+table.tb td.ctl, table.tb th.ctl { border: 0; background: none; padding: 0 0 0 4px; min-width: 0; }
+table.tb tr.added td:not(.ctl), table.tb .addc { border-style: dashed; }
+.tbi { font: inherit; font-variant-numeric: tabular-nums; text-align: center; color: var(--fg); background: var(--surface-2); border: 1px solid transparent; border-radius: 4px; padding: 2px 4px; }
+.tbi:focus { border-color: var(--accent); outline: none; }
+.tbc, .tbp { width: 2em; height: 1.9em; font: inherit; font-weight: 700; color: var(--fg); background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; cursor: pointer; padding: 0; }
+.tbp { color: var(--accent); }
+.tbp[aria-pressed=true] { border-color: var(--accent); background: var(--accent-soft); }
+.tbc:focus-visible, .tbp:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tbs { font: inherit; font-size: .9rem; color: var(--fg); background: var(--surface-2); border: 1px solid var(--border); border-radius: 5px; padding: 2px 4px; max-width: 18em; }
+.tbs:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.tbx { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: .95rem; padding: 0 2px; }
+.tbx:hover { color: var(--bad); }
 .photo { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
 .photo img { max-height: 160px; max-width: 100%; border-radius: 6px; border: 1px solid var(--border); }
 .hints { margin-top: 10px; }
@@ -319,6 +343,9 @@ const CAUSES = { concept: '개념 혼동', calc: '계산 실수', misread: '문�
 // '모르겠음'으로 넘긴 문제는 고를 원인이 없으므로 원인 칩(CAUSES)에는 넣지 않고 집계에만 쓴다
 const CAUSE_LABELS = { ...CAUSES, dunno: '모르겠음', none: '원인 미선택' };
 const VERDICT = { correct: '맞음', partial: '부분 정답', wrong: '틀림' };
+const TYPE_NAME = { mc: '객관식', open: '서술형', short: '단답형', table: '표' };
+// 표 문제는 tname(예: "진리표")이 있으면 그 이름으로 보여 준다
+const typeName = q => q.t === 'table' && q.tname ? q.tname : TYPE_NAME[q.t];
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function plain(html) {
@@ -935,6 +962,8 @@ function checkShort(q, input) {
 }
 const ansText = q => [].concat(q.ans).join(' 또는 ');
 
+// 표 문제의 정답 쪽(정답 표, 모범 답안, 해설)을 Claude에게 보내는 글
+const tbAnsCtx = q => `[정답 표]\n${tbKeyText(q)}\n${q.a ? `[모범 답안] ${PT(q, q.a)}\n` : ''}${altText(q)}${q.e ? `[해설] ${PT(q, q.e)}\n` : ''}`;
 const figText = q => q.fig ? `[그림 설명] ${q.fig.alt || '(설명 없음)'}\n` : '';
 // 서술형의 다른 인정 답안(alts): 모범 답안과 다른 근거·설명으로도 같은 점수를 받는 답안들
 const altText = q => (q.alts || []).length ? `[다른 인정 답안: 모범 답안 대신 이 중 하나만 써도 같은 점수]\n${q.alts.map((x, i) => `${i + 1}. ${PT(q, x)}`).join('\n')}\n` : '';
@@ -945,6 +974,7 @@ function context(q, a) {
   if (a.dunno) {
     if (q.t === 'mc') s += `[보기]\n${q.o.map((o, i) => `${i + 1}. ${PT(q, o)}`).join('\n')}\n[정답] ${q.a + 1}번: ${PT(q, q.o[q.a])}\n[해설] ${PT(q, q.e || '')}\n`;
     else if (q.t === 'short') s += `[정답] ${ansText(q)}\n[풀이·해설] ${PT(q, q.e || '')}\n`;
+    else if (q.t === 'table') s += tbAnsCtx(q);
     else s += `[모범 답안] ${PT(q, q.a)}\n${altText(q)}${q.run ? `[의도한 출력]\n${q.run.out}\n` : ''}`;
     s += '[학생의 답] 답하지 않고 "모르겠음"을 눌렀다\n';
   } else if (q.t === 'mc') {
@@ -955,6 +985,10 @@ function context(q, a) {
     if (a.work) s += `[학생 풀이] ${a.work}\n`;
     if (a.grade && a.grade.transcript) s += `[학생 풀이(사진을 옮겨 적음)] ${a.grade.transcript}\n`;
     if (a.grade && a.grade.errorStep) s += `[처음 틀린 단계] ${a.grade.errorStep}\n`;
+  } else if (q.t === 'table') {
+    const st = a.table || tbInit(q), res = tbAuto(q, st);
+    s += tbAnsCtx(q) + `[학생 표] (${tbResText(res) || '정답 칸 없음'})\n${tbText(q, st, res)}\n` + tbNoteText(q, st);
+    if (a.grade && a.grade.by === 'claude') s += `[채점 결과] ${VERDICT[a.grade.verdict]} / 빠진 것: ${(a.grade.missing || []).join('; ') || '없음'} / 틀린 것: ${(a.grade.errors || []).join('; ') || '없음'}\n`;
   } else {
     s += `[모범 답안] ${PT(q, q.a)}\n${altText(q)}[학생 답안] ${a.answer || '(비어 있음)'}\n`;
     if (q.run) s += runText(q, a.run);
@@ -1126,6 +1160,7 @@ function syncDrafts() {
   const d = $('#disputeNote'); if (d) P.ui.dNote = d.value;
   const o = $('#objBox'); if (o) P.ui.objDraft = o.value;
   const sb = $('#shortBox'); if (sb) P.ui.shortDraft = sb.value;
+  const tn = $('#tbNote'); if (tn && P.ui.tb) P.ui.tb.note = tn.value;
 }
 
 /* ---------- 카드 조각 ---------- */
@@ -1266,6 +1301,7 @@ function dunnoAnswerHTML(q) {
     return `<div class="opts">${opts}</div><div class="panel ok"><span class="lbl">정답은 ${LETTERS[q.a]}</span>${T(q, q.e || '')}</div>`;
   }
   if (q.t === 'short') return `<div class="panel ok"><span class="lbl">정답 ${esc(ansText(q))}</span>${T(q, q.e || '')}</div>`;
+  if (q.t === 'table') return `<p class="hint" style="margin:10px 0 4px">정답 표</p>${tbGridHTML(q, tbKeyState(q), { marks: {} }, { key: true })}` + (q.a ? `<div class="panel ok"><span class="lbl">모범 답안</span>${T(q, q.a)}</div>` + altHTML(q) : '') + (q.e ? `<div class="panel"><span class="lbl">해설</span>${T(q, q.e)}</div>` : '');
   return `<div class="panel ok"><span class="lbl">모범 답안</span>${T(q, q.a)}</div>` + altHTML(q) + (isCodeQ(q) ? runHTML(q, null) : '');
 }
 function explainHTML(q, a) {
@@ -1315,6 +1351,310 @@ function openBody(q, a) {
   if (u.gradeErr) h += `<p class="err">${esc(u.gradeErr)}</p>`;
   return h;
 }
+/* ---------- 표 그리기(table) ---------- */
+// q.table의 head(머리 줄)와 rows(본문 줄)의 칸은 세 가지다.
+//   주어진 칸: 문자열. 그대로 보여 주고 고칠 수 없다.
+//   정답 칸: {"a": 정답 또는 인정 답 목록}. 페이지가 글자(수는 값)로 비교해 기계 채점한다.
+//   자유 칸: {} 또는 {"ph": 안내 글}(빈 문자열·null도 자유 칸). Claude가 모범 답안(q.a)·해설과 비교해 채점한다.
+// choices: 본문 빈칸에 넣을 값이 몇 가지로 정해져 있으면 그 목록(칸을 눌러 바꾼다). grow: 학생이 줄·열을 더할 수 있게 한다(더한 칸은 자유 칸).
+// pick: 줄 고르기({"label", "a": 본문 줄 번호 목록}). note: 표 아래 답안 문장 칸(자유).
+// 풀이 기록에는 학생이 채운 표 전체(a.table)를 남기고, 칸 채점은 볼 때마다 문제에서 다시 계산한다(이의로 정답이 바뀌어도 맞게 보이도록).
+const TB_MAX = { rows: 40, cols: 12 };
+const tbGiven = c => typeof c === 'number' || typeof c === 'string' && c !== '';
+const tbKey = c => c && typeof c === 'object' && c.a != null ? [].concat(c.a).map(String) : null;
+const tbFree = c => !tbGiven(c) && !tbKey(c);
+const TB_ALIAS = (() => {
+  const m = new Map();
+  for (const [k, vs] of Object.entries(PROFILE.tableAlias || {})) for (const v of [k].concat(vs)) m.set(normText(v), normText(k));
+  return m;
+})();
+const tbCanon = x => { const n = normText(x); return TB_ALIAS.get(n) || n; };
+function tbMatch(keys, val) {
+  if (!String(val == null ? '' : val).trim()) return false;
+  const pv = parseAns(val);
+  return keys.some(k => { const pk = parseAns(k); return pk && pv ? sameAns(pk, pv) : tbCanon(k) === tbCanon(val); });
+}
+// AI가 만든 표(후속 문제, 이의 수정안)를 검사해 바로잡는다. 꼴이 틀리면 null
+const TB_FORMAT = '{"head":[머리 줄 칸],"rows":[[본문 칸, …], …],"choices":(선택)["T","F"]처럼 빈칸에 넣을 값이 몇 가지로 정해지면 그 목록,"grow":(선택){"rows":true,"cols":false} 학생이 줄·열을 더해야 하면,"pick":(선택){"label":"반례","a":[골라야 할 본문 줄 번호(0부터), 없으면 빈 목록]},"note":(선택)"표 아래 답안 문장 칸의 안내 글"}. 칸은 주어진 값이면 문자열, 정답이 하나로 정해지는 빈칸이면 {"a":"정답"} 또는 {"a":["정답","같이 인정할 표기"]}, 학생이 자유롭게 쓰고 Claude가 채점할 빈칸이면 {} 또는 {"ph":"안내 글"}. 모든 본문 줄의 칸 수는 머리 줄과 같다. 칸 글자에는 HTML·LaTeX를 쓰지 않는다.';
+function tbClean(t) {
+  if (!t || typeof t !== 'object' || !Array.isArray(t.head) || !Array.isArray(t.rows)) return null;
+  const str = x => String(x == null ? '' : x).trim();
+  const cell = c => {
+    if (typeof c === 'number' || typeof c === 'string') return str(c);
+    if (c == null) return {};
+    if (typeof c !== 'object' || Array.isArray(c)) return null;
+    const out = {};
+    if (c.a != null) {
+      const a = [].concat(c.a).map(str).filter(Boolean);
+      if (!a.length) return null;
+      out.a = a.length === 1 ? a[0] : a;
+    }
+    if (str(c.ph)) out.ph = str(c.ph);
+    return out;
+  };
+  const head = t.head.map(cell), rows = t.rows.map(r => Array.isArray(r) ? r.map(cell) : null);
+  if (!head.length || head.length > TB_MAX.cols || !rows.length || rows.length > TB_MAX.rows) return null;
+  if (head.includes(null) || rows.some(r => !r || r.length !== head.length || r.includes(null))) return null;
+  const out = { head, rows };
+  if (Array.isArray(t.choices)) {
+    const ch = [...new Set(t.choices.map(str).filter(Boolean))];
+    if (ch.length >= 2 && ch.length <= 6) out.choices = ch;
+  }
+  if (t.grow && typeof t.grow === 'object' && (t.grow.rows || t.grow.cols)) out.grow = { rows: !!t.grow.rows, cols: !!t.grow.cols };
+  if (t.pick && typeof t.pick === 'object') {
+    const a = Array.isArray(t.pick.a) ? t.pick.a.map(Number) : null;
+    if (!a || !a.every(i => Number.isInteger(i) && i >= 0 && i < rows.length)) return null;
+    out.pick = { label: str(t.pick.label) || '고르기', a };
+  }
+  if (t.note === true) out.note = true; else if (str(t.note)) out.note = str(t.note);
+  // 채울 칸이 하나도 없는 표는 문제가 아니다
+  if (!out.grow && !out.pick && !out.note && head.concat(...rows).every(tbGiven)) return null;
+  return out;
+}
+// 더한 줄·열의 칸은 원래 표에 없으므로 자유 칸이다
+function tbSpec(q, r, c) { const row = r < 0 ? q.table.head : q.table.rows[r]; return row && c < row.length ? row[c] : {}; }
+const tbHasFree = q => { const t = q.table; return !!(t.note || t.grow && (t.grow.rows || t.grow.cols) || t.head.concat(...t.rows).some(tbFree)); };
+function tbInit(q) {
+  const v = c => tbGiven(c) ? String(c) : '';
+  return { head: q.table.head.map(v), rows: q.table.rows.map(r => r.map(v)), pick: [], note: '', xr: 0, xc: 0 };
+}
+// 정답 표: 정답 칸에 대표 정답, 고를 줄에 표시. 모르겠음·이의 미리보기에 쓴다
+function tbKeyState(q) {
+  const v = c => tbGiven(c) ? String(c) : tbKey(c) ? tbKey(c)[0] : '';
+  return { head: q.table.head.map(v), rows: q.table.rows.map(r => r.map(v)), pick: q.table.pick ? q.table.pick.a.slice() : [], note: '', xr: 0, xc: 0 };
+}
+const tbVal = (st, r, c) => String(((r < 0 ? st.head : (st.rows || [])[r]) || [])[c] || '');
+function tbAuto(q, st) {
+  const t = q.table, marks = {};
+  let ok = 0, total = 0;
+  const one = (r, c, spec) => { const k = tbKey(spec); if (!k) return; total++; const y = tbMatch(k, tbVal(st, r, c)); if (y) ok++; marks[r + ',' + c] = y; };
+  t.head.forEach((s, c) => one(-1, c, s));
+  t.rows.forEach((row, r) => row.forEach((s, c) => one(r, c, s)));
+  const sortU = x => [...new Set(x)].sort((m, n) => m - n).join(',');
+  const pick = t.pick ? sortU(t.pick.a) === sortU(st.pick || []) : null;
+  return { marks, ok, total, pick };
+}
+const tbAllOK = r => r.ok === r.total && r.pick !== false;
+// 자유 칸이 없는 표의 기계 판정: 모두 맞으면 맞음, 하나도 못 맞히면 틀림, 그 사이는 부분 정답
+function tbAutoVerdict(r) {
+  const parts = r.total + (r.pick == null ? 0 : 1), good = r.ok + (r.pick ? 1 : 0);
+  return good === parts ? 'correct' : good === 0 ? 'wrong' : 'partial';
+}
+function tbFilled(q, st) {
+  if ((st.note || '').trim() || (st.pick || []).length) return true;
+  const any = (r, c) => tbVal(st, r, c).trim() && !tbGiven(tbSpec(q, r, c));
+  return st.head.some((_, c) => any(-1, c)) || st.rows.some((row, r) => row.some((_, c) => any(r, c)));
+}
+// 열 너비: 정답·안내 글·입력값 가운데 가장 긴 것에 맞춘다(정답 길이만 드러나지 않게 모든 열에 최솟값)
+function tbColW(q, st, c) {
+  let w = 3;
+  const see = s => { w = Math.max(w, [...String(s || '')].reduce((n, ch) => n + (/[\u1100-\uffdc]/.test(ch) ? 2 : 1), 1)); };
+  for (let r = -1; r < st.rows.length; r++) {
+    const spec = tbSpec(q, r, c);
+    see(tbVal(st, r, c)); if (spec && spec.ph) see(spec.ph);
+    const k = tbKey(spec); if (k) k.forEach(see);
+  }
+  return Math.min(w, 30);
+}
+// 표 그리기. res가 없으면 입력 화면, 있으면 채점 결과(정답 칸 색칠). opt.key면 정답 표
+function tbGridHTML(q, st, res, opt = {}) {
+  const t = q.table, edit = !res, ch = t.choices, nr0 = t.rows.length, nc0 = t.head.length;
+  const cell = (r, c) => {
+    const tag = r < 0 ? 'th' : 'td', spec = tbSpec(q, r, c), val = tbVal(st, r, c), addc = c >= nc0 ? ' addc' : '';
+    if (tbGiven(spec)) return `<${tag} class="given${addc}">${T(q, String(spec))}</${tag}>`;
+    const key = tbKey(spec), lbl = `${r < 0 ? '머리 줄' : r + 1 + '번째 줄'} ${c + 1}번째 칸`;
+    if (edit) {
+      // 값이 길거나 많으면 눌러서 돌리기 어려우므로 고르기 상자로 낸다
+      if (ch && r >= 0 && tbSelect(ch)) return `<${tag} class="${addc}"><select class="tbs" data-tb="1" data-r="${r}" data-c="${c}" aria-label="${lbl}"><option value=""${val ? '' : ' selected'}>고르기</option>${ch.map(x => `<option${x === val ? ' selected' : ''}>${esc(x)}</option>`).join('')}</select></${tag}>`;
+      if (ch && r >= 0) return `<${tag} class="${addc}"><button type="button" class="tbc" data-tb="1" data-r="${r}" data-c="${c}" data-v="${esc(val)}" aria-label="${lbl}">${esc(val) || '·'}</button></${tag}>`;
+      const x = r < 0 && c >= nc0 ? `<button type="button" class="tbx" data-act="tbdelc" data-c="${c}" aria-label="이 열 지우기" title="이 열 지우기">×</button>` : '';
+      return `<${tag} class="${addc}"><input type="text" class="tbi" data-tb="1" data-r="${r}" data-c="${c}" value="${esc(val)}" style="width:${tbColW(q, st, c)}ch"${spec && spec.ph ? ` placeholder="${esc(spec.ph)}"` : r < 0 && c >= nc0 ? ' placeholder="열 이름"' : ''} autocomplete="off" spellcheck="false" aria-label="${lbl}">${x}</${tag}>`;
+    }
+    if (opt.key && !key) return `<${tag} class="${addc}"><span class="hint">${esc(spec && spec.ph || '자유')}</span></${tag}>`;
+    const shown = val ? `<span class="tbv">${esc(val)}</span>` : '<span class="hint">·</span>';
+    if (!key) return `<${tag} class="${addc.trim()}">${shown}</${tag}>`;
+    const m = opt.key || res.marks[r + ',' + c];
+    return m ? `<${tag} class="ok">${shown}</${tag}>` : `<${tag} class="bad">${val ? `<s class="tbv">${esc(val)}</s>` : '<span class="hint">·</span>'}<b>${esc(key[0])}</b></${tag}>`;
+  };
+  const pk = t.pick, del = edit && st.xr > 0;
+  let h = `<div class="tbwrap"><table class="tb"><thead><tr>${st.head.map((_, c) => cell(-1, c)).join('')}`;
+  if (pk) h += `<th class="pk">${esc(pk.label || '고르기')}</th>`;
+  if (del) h += '<th class="ctl"></th>';
+  h += '</tr></thead><tbody>';
+  st.rows.forEach((row, r) => {
+    h += `<tr${r >= nr0 ? ' class="added"' : ''}>${row.map((_, c) => cell(r, c)).join('')}`;
+    if (pk) {
+      const on = (st.pick || []).includes(r), want = r < nr0 && pk.a.includes(r);
+      if (edit) h += `<td class="pk"><button type="button" class="tbp" data-act="tbpick" data-r="${r}" aria-pressed="${on}" aria-label="${r + 1}번째 줄 ${esc(pk.label || '고르기')}">${on ? '✓' : ''}</button></td>`;
+      else if (opt.key) h += `<td class="pk">${want ? '✓' : ''}</td>`;
+      else h += `<td class="pk ${on === want ? (on ? 'ok' : '') : 'bad'}">${on ? (want ? '✓' : '<s>✓</s>') : want ? '<b>✓</b>' : ''}</td>`;
+    }
+    if (del) h += `<td class="ctl">${r >= nr0 ? `<button type="button" class="tbx" data-act="tbdelr" data-r="${r}" aria-label="이 줄 지우기" title="이 줄 지우기">×</button>` : ''}</td>`;
+    h += '</tr>';
+  });
+  return h + '</tbody></table></div>';
+}
+// Claude에게 보내는 표: 마크다운 표. 정답 칸은 기계 채점 결과를 함께 적는다
+function tbText(q, st, res) {
+  const t = q.table, nr0 = t.rows.length, nc0 = t.head.length;
+  const show = (r, c) => {
+    const spec = tbSpec(q, r, c), v = tbVal(st, r, c).replace(/\|/g, '/').replace(/\n/g, ' ');
+    if (tbGiven(spec)) return PT(q, String(spec)).replace(/\|/g, '/');
+    const k = tbKey(spec);
+    if (!res) return k ? `${k[0]} (정답 칸)` : `(자유 칸${spec && spec.ph ? ': ' + spec.ph : ''})`;
+    if (!k) return v || '(빈칸)';
+    return res.marks[r + ',' + c] ? `${v} ✓` : `${v || '(빈칸)'} ✗(정답 ${k[0]})`;
+  };
+  const head = st.head.map((_, c) => show(-1, c) + (c >= nc0 ? ' [학생이 더한 열]' : ''));
+  if (t.pick) head.push(t.pick.label || '고르기');
+  let s = `| ${head.join(' | ')} |\n|${head.map(() => '---').join('|')}|\n`;
+  st.rows.forEach((row, r) => {
+    const cells = row.map((_, c) => show(r, c));
+    if (t.pick) {
+      const on = (st.pick || []).includes(r), want = r < nr0 && t.pick.a.includes(r);
+      cells.push(!res ? (want ? '✓' : '') : on ? (want ? '✓ 맞게 고름' : '✓ 잘못 고름') : want ? '안 고름 ✗(골라야 함)' : '');
+    }
+    s += `| ${cells.join(' | ')} |${r >= nr0 ? ' [학생이 더한 줄]' : ''}\n`;
+  });
+  return s.trim();
+}
+const tbKeyText = q => tbText(q, tbKeyState(q), null);
+function tbResText(res) {
+  const p = [];
+  if (res.total) p.push(`정답 칸 ${res.ok}/${res.total} 맞음`);
+  if (res.pick != null) p.push(res.pick ? '고른 줄 맞음' : '고른 줄 틀림');
+  return p.join(', ');
+}
+const tbSelect = ch => ch.length > 3 || ch.some(x => [...x].length > 2);
+const tbHelp = q => {
+  const t = q.table;
+  if (t.help) return t.help;
+  let s = t.choices && tbSelect(t.choices) ? '빈칸마다 목록에서 알맞은 것을 고르세요.' : t.choices ? `빈칸을 누르면 ${t.choices.join(' → ')} → 빈칸 순서로 바뀝니다. 칸을 고른 뒤 키보드로 값의 첫 글자를 누르면 넣고 아래 칸으로 갑니다(방향키로 이동, Backspace로 지우기).`
+    : '빈칸에 직접 쓰세요. Enter나 ↑↓로 위아래 칸으로 갑니다.';
+  if (t.grow && t.grow.rows) s += ' 필요하면 줄을 더하세요.';
+  if (t.grow && t.grow.cols) s += ' 필요하면 열을 더하세요.';
+  if (t.pick) s += ` 오른쪽 "${t.pick.label || '고르기'}" 칸을 눌러 해당하는 줄을 고르세요(없으면 고르지 않음).`;
+  return s;
+};
+function tableBody(q, a) {
+  const u = P.ui, t = q.table, free = tbHasFree(q);
+  const exp = () => (q.a ? `<div class="panel"><span class="lbl">모범 답안</span>${T(q, q.a)}</div>` + altHTML(q) : '') + (q.e ? `<div class="panel"><span class="lbl">해설</span>${T(q, q.e)}</div>` : '');
+  if (a && a.grade) {
+    const st = a.table || tbInit(q), res = tbAuto(q, st), v = verdictOf(a), g = a.grade;
+    let h = `<p class="hint" style="margin:0 0 4px">내 표</p>` + tbGridHTML(q, st, res);
+    if (st.note) h += `<p class="hint" style="margin:8px 0 4px">내 답안 문장</p><div class="panel" style="margin-top:0;white-space:pre-wrap">${esc(st.note)}</div>`;
+    if (a.secs) h += `<p class="hint" style="margin:6px 0 0">풀이 시간 ${fmtSecs(a.secs)}${a.hints ? ` · 힌트 ${a.hints}개` : ''}</p>`;
+    h += hintsHTML(q, a);
+    h += `<div class="panel ${v === 'correct' ? 'ok' : v === 'partial' ? 'mid' : 'bad'}"><span class="lbl">${{ claude: 'Claude 채점', self: '직접 채점', auto: '칸 채점' }[g.by] || '채점'}${a.override ? ' · 판정 수정됨' : ''}</span><span class="verdict ${v}">${VERDICT[v]}</span>${g.by === 'claude' && typeof g.score === 'number' && !a.override ? `<span class="hint">${g.score}점</span>` : ''}`;
+    const rt = tbResText(res);
+    if (rt) h += `<p style="margin:6px 0 0">${esc(rt)}${res.ok < res.total ? ' · 틀린 칸에는 정답을 초록색으로 적었습니다' : ''}</p>`;
+    if (g.by === 'claude') h += claudeGradeHTML(g);
+    h += '</div>' + exp();
+    const ov = ['correct', 'partial', 'wrong'].map(k => `<button type="button" class="btn small" data-act="override" data-v="${k}" ${v === k ? 'disabled' : ''}>${VERDICT[k]}</button>`).join('');
+    h += `<div class="row"><span class="hint">판정 바꾸기:</span>${ov}</div>`;
+    return h + causeHTML(a);
+  }
+  const st = u.tb || (u.tb = tbInit(q));
+  let h = hintsHTML(q, null) + `<p class="hint" style="margin:10px 0 0">${esc(tbHelp(q))}</p>`;
+  if (u.selfGrade) h += tbGridHTML(q, st, tbAuto(q, st));
+  else {
+    h += tbGridHTML(q, st, null);
+    const add = [];
+    if (t.grow && t.grow.rows && st.rows.length < TB_MAX.rows) add.push('<button type="button" class="btn small" data-act="tbaddr">+ 줄 더하기</button>');
+    if (t.grow && t.grow.cols && st.head.length < TB_MAX.cols) add.push('<button type="button" class="btn small" data-act="tbaddc">+ 열 더하기</button>');
+    if (add.length) h += `<div class="row" style="margin-top:4px">${add.join('')}</div>`;
+  }
+  if (t.note) h += u.selfGrade ? (st.note ? `<div class="panel" style="white-space:pre-wrap">${esc(st.note)}</div>` : '')
+    : `<textarea id="tbNote" style="min-height:80px;margin-top:8px" placeholder="${esc(typeof t.note === 'string' ? t.note : '답안 문장. 표에서 무엇을 읽었는지, 결론과 그 근거를 쓰세요.')}">${esc(st.note || '')}</textarea>`;
+  if (u.selfGrade) {
+    h += `<p class="hint" style="margin:10px 0 4px">정답 표</p>${tbGridHTML(q, tbKeyState(q), { marks: {} }, { key: true })}${exp()}<div class="row"><span class="hint">내 표와 비교해 채점하세요:</span>`
+      + ['correct', 'partial', 'wrong'].map(k => `<button type="button" class="btn small" data-act="self" data-v="${k}">${VERDICT[k]}</button>`).join('') + '</div>';
+    return h;
+  }
+  h += '<div class="row">';
+  if (u.grading) h += `<span class="think">Claude가 표를 채점하는 중입니다…</span><button type="button" class="btn small" data-act="stop">취소</button>`;
+  else if (!free) h += '<button type="button" class="btn primary" data-act="tbsubmit">제출</button>';
+  else {
+    if (aiOn()) h += '<button type="button" class="btn claude solid" data-act="tbsubmit">Claude에게 채점받기</button>';
+    h += '<button type="button" class="btn" data-act="selfmode">정답 표 보고 직접 채점</button>';
+  }
+  h += '</div>';
+  if (u.gradeErr) h += `<p class="err">${esc(u.gradeErr)}</p>`;
+  return h;
+}
+const tbSnap = st => JSON.parse(JSON.stringify(st));
+async function submitTable() {
+  const q = P.q, st = P.ui.tb || tbInit(q);
+  if (!tbFilled(q, st)) { P.ui.gradeErr = '표를 먼저 채워 주세요.'; return renderCard(); }
+  const res = tbAuto(q, st), snap = tbSnap(st);
+  P.ui.gradeErr = '';
+  if (!tbHasFree(q)) {
+    newAttempt({ table: snap, answer: tbText(q, snap, res), grade: { by: 'auto', verdict: tbAutoVerdict(res) }, override: null });
+    renderCard(); renderSide(); return;
+  }
+  const ctl = P.ctl = new AbortController();
+  P.ui.grading = true; renderCard();
+  const prompt = `${ROLE}
+학생이 표를 채워 답했다. 표의 칸은 세 가지다: 주어진 칸(문제에 적혀 있던 값), 정답 칸(정답이 하나로 정해져 있어 페이지가 이미 기계로 채점했다. ✓/✗로 표시), 자유 칸(학생이 쓴 내용. 학생이 더한 줄·열도 자유 칸). 자유 칸과 답안 문장을 모범 답안·해설·강의 노트를 기준으로 채점하고, 정답 칸 결과까지 합쳐 표 전체의 판정을 내려라.
+- 정답 칸의 기계 채점 결과는 뒤집지 않는다. 정답 칸에 ✗가 있으면 verdict는 correct가 될 수 없다. ✗ 칸은 errors에 "칸 위치: 쓴 값 → 정답"으로 적는다.
+- 자유 칸은 표현이 달라도 뜻이 맞으면 인정한다. 모범 답안과 다르게 표를 구성했어도(줄을 다르게 나누거나 열을 더한 경우) 문제가 요구한 것을 바르게 보였으면 인정한다.
+- 문제가 요구한 내용인데 비어 있는 자유 칸은 missing에 적는다.
+${(PROFILE.gradeRules || []).join('\n')}${(PROFILE.gradeRules || []).length ? '\n' : ''}${ALT_RULE}
+verdict 기준: 정답 칸이 모두 맞고 자유 칸·답안 문장이 핵심을 모두 담고 틀린 내용이 없으면 "correct", 일부가 틀리거나 빠졌으면 "partial", 핵심을 놓쳤거나 중심 내용이 틀렸으면 "wrong".
+
+[문제] ${PT(q, q.q)}
+${figText(q)}[정답 표]
+${tbKeyText(q)}
+${q.a ? `[모범 답안] ${PT(q, q.a)}\n` : ''}${altText(q)}${q.e ? `[해설] ${PT(q, q.e)}\n` : ''}[관련 개념: ${CONCEPTS[q.concept][0]}] ${CONCEPTS[q.concept][1]}
+[학생 표] (${tbResText(res) || '정답 칸 없음'})
+${tbText(q, snap, res)}
+${tbNoteText(q, snap)}
+틀린 곳이 있으면 처음 틀린 지점을 errorStep에 적고, 원인이 개념 오류인지(concept) 계산 실수인지(calc) 문제를 잘못 읽은 것인지(misread) cause에 적는다.
+JSON 하나로만 답하라:
+{"verdict":"correct|partial|wrong","score":0~100 정수,"hits":["맞게 한 것"],"missing":["빠진 것"],"errors":["틀린 칸·서술 → 바른 내용"],"errorStep":"처음 틀린 지점(없으면 빈 문자열)","cause":"concept|calc|misread|none","feedback":"학생에게 하는 2~3문장 피드백"}`;
+  try {
+    const r = await sample.json(prompt, { signal: ctl.signal });
+    if (P.q !== q) return;
+    const g = cleanGrade(r, ['correct', 'partial', 'wrong']);
+    if (!tbAllOK(res) && g.verdict === 'correct') g.verdict = 'partial';
+    newAttempt({ table: snap, answer: tbText(q, snap, res), grade: g, override: null, cause: g.cause });
+    P.ui.grading = false;
+  } catch (e) {
+    if (P.q !== q) return;
+    P.ui.grading = false; P.ui.gradeErr = aiError(e);
+  }
+  renderCard(); renderSide();
+}
+const tbNoteText = (q, st) => q.table.note ? `[학생 답안 문장] ${(st.note || '').trim() || '(비어 있음)'}\n` : '';
+// 고른 칸(choices) 값 바꾸기: 다시 그리지 않고 그 단추만 바꿔 포커스를 지킨다
+function tbSet(b, v) {
+  const r = +b.dataset.r, c = +b.dataset.c, st = P.ui.tb; if (!st) return;
+  st.rows[r][c] = v; b.dataset.v = v; b.textContent = v || '·';
+}
+function tbMove(el, dr, dc) {
+  const n = $(`#card [data-tb][data-r="${+el.dataset.r + dr}"][data-c="${+el.dataset.c + dc}"]`);
+  if (n) { n.focus(); if (n.select) n.select(); }
+  return !!n;
+}
+function tbKeydown(e) {
+  const el = e.target, q = P.q; if (!q || q.t !== 'table' || e.isComposing || el.tagName === 'SELECT') return;
+  const ch = q.table.choices || [];
+  if (e.key === 'ArrowUp') { e.preventDefault(); return tbMove(el, -1, 0); }
+  if (e.key === 'ArrowDown' || e.key === 'Enter' && el.tagName === 'INPUT') { e.preventDefault(); return tbMove(el, 1, 0); }
+  const atStart = el.tagName !== 'INPUT' || el.selectionStart === 0 && el.selectionEnd === 0;
+  const atEnd = el.tagName !== 'INPUT' || el.selectionStart === el.value.length;
+  if (e.key === 'ArrowLeft' && atStart) { if (tbMove(el, 0, -1)) e.preventDefault(); return; }
+  if (e.key === 'ArrowRight' && atEnd) { if (tbMove(el, 0, 1)) e.preventDefault(); return; }
+  if (el.tagName === 'INPUT') return;
+  if (e.key === 'Backspace' || e.key === 'Delete') { e.preventDefault(); tbSet(el, ''); return; }
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    // 한글 입력 상태에서는 e.key가 자모(T → ㅅ)라서 물리 키(e.code)의 글자로도 찾는다
+    const keys = [e.key].concat(/^Key[A-Z]$/.test(e.code) ? [e.code.slice(3)] : []);
+    const hit = keys.map(k => ch.find(x => tbCanon(x) === tbCanon(k)) || ch.find(x => normText(x).startsWith(normText(k)))).find(Boolean);
+    if (hit) { e.preventDefault(); tbSet(el, hit); tbMove(el, 1, 0); }
+  }
+}
+
 // 이해 가이드의 그 개념 절로 가는 링크(과목 데이터에 guide가 있을 때만). 가이드는 다른 아티팩트라 새 탭으로 연다
 function guideLink(cid) {
   const g = DATA.guide, e = g && g.url && g.map && g.map[cid];
@@ -1359,6 +1699,10 @@ function fixPreview(q, r) {
   const f = r.revised;
   if (q.t === 'short') return `<div style="margin:0;font-weight:500">${richText(f.q)}</div><div style="margin:6px 0 0"><b>정답</b> ${esc([].concat(f.ans).join(' 또는 '))}</div>${f.e ? `<div style="margin:6px 0 0"><b>풀이</b> ${richText(f.e)}</div>` : ''}`;
   if (q.t === 'mc') return `<div style="margin:0;font-weight:500">${richText(f.q)}</div><ul>${f.o.map((o, i) => `<li${i === f.a ? ' style="color:var(--ok);font-weight:600"' : ''}>${LETTERS[i]} ${richText(o)}${i === f.a ? ' (정답)' : ''}</li>`).join('')}</ul>${f.e ? `<div style="margin:6px 0 0"><b>해설</b> ${richText(f.e)}</div>` : ''}`;
+  if (q.t === 'table') {
+    const nq = { ...q, ...f, txt: true };
+    return `<div style="margin:0;font-weight:500">${richText(f.q)}</div>${f.table ? tbGridHTML(nq, tbKeyState(nq), { marks: {} }, { key: true }) : '<p class="hint" style="margin:6px 0 0">표는 그대로</p>'}${f.a ? `<div style="margin:6px 0 0"><b>모범 답안</b> ${richText(f.a)}</div>` : ''}${f.e ? `<div style="margin:6px 0 0"><b>해설</b> ${richText(f.e)}</div>` : ''}`;
+  }
   return `<div style="margin:0;font-weight:500">${richText(f.q)}</div><div style="margin:6px 0 0"><b>모범 답안</b> ${richText(f.a)}</div>`;
 }
 function objectionHTML(q, a) {
@@ -1369,7 +1713,7 @@ function objectionHTML(q, a) {
     return h + `<p style="margin:0">Claude를 쓸 수 없어 검토는 할 수 없습니다. 문제가 틀렸다면 "이 문제 빼기"로 제외해 주세요.</p>
       <div class="row"><button type="button" class="btn small" data-act="ocancel">닫기</button></div></div>`;
   }
-  if (!o.reviews.length) h += `<p style="margin:0 0 8px">정답, 해설${q.t === 'open' ? ', 모범 답안이나 채점' : ''} 가운데 어디가 왜 틀렸다고 생각하는지 써 주세요. Claude가 강의 노트를 기준으로 검토하고, 이의가 맞으면 고친 문제를 제안합니다.</p>`;
+  if (!o.reviews.length) h += `<p style="margin:0 0 8px">정답, 해설${q.t === 'open' ? ', 모범 답안이나 채점' : q.t === 'table' ? ', 정답 표의 칸이나 채점' : ''} 가운데 어디가 왜 틀렸다고 생각하는지 써 주세요. Claude가 강의 노트를 기준으로 검토하고, 이의가 맞으면 고친 문제를 제안합니다.</p>`;
   o.texts.forEach((t, i) => {
     h += `<p style="margin:8px 0 0"><b>나:</b> ${esc(t)}</p>`;
     const r = o.reviews[i]; if (!r) return;
@@ -1402,7 +1746,7 @@ function renderCard() {
   const a = cur(), wtxt = P.ui.why;
   const concept = cid || q.concept, w = q ? q.u : unitOf(cid);
   let h = `<div class="qhead">`;
-  h += q ? `<span class="num ${q.gen ? 'ai' : ''}">${qLabel(q)}</span><span>${esc(unitName(w))} · ${{ mc: '객관식', open: '서술형', short: '단답형' }[q.t]}</span>${q.work === 'photo' ? '<span class="tag">종이 풀이</span>' : ''}`
+  h += q ? `<span class="num ${q.gen ? 'ai' : ''}">${qLabel(q)}</span><span>${esc(unitName(w))} · ${typeName(q)}</span>${q.work === 'photo' ? '<span class="tag">종이 풀이</span>' : ''}`
     : `<span class="num recall">기억 되살리기</span><span>${esc(unitName(w))}</span>`;
   h += `<span class="concept">${esc(CONCEPTS[concept][0])}</span>${q && q.fixed ? `<span class="concept" title="${esc(q.fixed.changes || '')}">이의 제기로 수정됨</span>` : ''}${wtxt && q ? `<span class="why">${esc(wtxt)}</span>` : ''}</div>`;
   if (P.ui.note) h += `<p class="hint" style="margin:6px 0 0">${esc(P.ui.note)}</p>`;
@@ -1414,7 +1758,7 @@ function renderCard() {
   }
   if (q) {
     h += `<div class="stem">${T(q, q.q)}</div>` + figHTML(q);
-    h += a && a.dunno ? dunnoBody(q, a) : q.t === 'mc' ? mcBody(q, a) : q.t === 'short' ? shortBody(q, a) : openBody(q, a);
+    h += a && a.dunno ? dunnoBody(q, a) : q.t === 'mc' ? mcBody(q, a) : q.t === 'short' ? shortBody(q, a) : q.t === 'table' ? tableBody(q, a) : openBody(q, a);
     if (a) h += guideLink(q.concept);
     h += objectionHTML(q, a);
     h += disputeHTML(q);
@@ -1667,6 +2011,14 @@ function cleanReview(r, q) {
     } else if (q.t === 'short') {
       const ans = Array.isArray(f.ans) ? f.ans.map(s).filter(Boolean) : s(f.ans);
       if (s(f.q) && ans.length) out.revised = { q: s(f.q), ans, e: s(f.e) };
+    } else if (q.t === 'table') {
+      // 표를 바꾸지 않으면 table을 빼고 보낸다. 보냈는데 꼴이 틀리면 수정안을 버린다
+      const tb = f.table == null ? null : tbClean(f.table);
+      if (s(f.q) && (f.table == null || tb) && (s(f.a) || s(f.e) || tb)) {
+        out.revised = { q: s(f.q), a: s(f.a), e: s(f.e) };
+        if (tb) out.revised.table = tb;
+        if (!tbHasFree({ table: tb || q.table }) && !out.revised.a) delete out.revised.a;
+      }
     } else if (s(f.q) && s(f.a)) out.revised = { q: s(f.q), a: s(f.a) };
   }
   return out;
@@ -1675,9 +2027,10 @@ function objPrompt(q, a, text) {
   const shape = q.t === 'mc'
     ? `{"q":"문제","o":["보기", … 원래와 같은 개수가 좋음],"a":정답 보기의 인덱스(0부터),"e":"해설 2~3문장"}`
     : q.t === 'short' ? `{"q":"문제","ans":"정답(수는 -15나 1/2, 행렬은 [1 2; 3 4] 꼴. LaTeX·$ 없이, 빼기는 키보드의 - 로)","e":"풀이·해설 2~4문장"}`
+    : q.t === 'table' ? `{"q":"문제","table":표를 고쳐야 할 때만 원래 표 전체를 고쳐서(형식은 아래 [표 형식]과 같음. 표를 그대로 두면 이 키를 빼라),"a":"자유 칸·답안 문장의 모범 답안(자유 칸이 없으면 빈 문자열)","e":"해설 2~4문장"}\n[표 형식] ${TB_FORMAT}\n[지금 표 JSON] ${JSON.stringify(q.table)}`
     : `{"q":"문제","a":"모범 답안 2~4문장"}`;
   return `${ROLE}
-학생이 아래 문제의 정답·해설${q.t === 'open' ? '(모범 답안, 채점 결과 포함)' : q.t === 'short' ? '(풀이 확인 결과 포함)' : ''}에 이의를 제기했다. 강의 노트를 기준으로 이의가 옳은지 공정하게 판단하라.
+학생이 아래 문제의 정답·해설${q.t === 'open' ? '(모범 답안, 채점 결과 포함)' : q.t === 'short' ? '(풀이 확인 결과 포함)' : q.t === 'table' ? '(정답 표, 모범 답안, 채점 결과 포함)' : ''}에 이의를 제기했다. 강의 노트를 기준으로 이의가 옳은지 공정하게 판단하라.
 - 학생 말이 옳으면 분명히 인정하고, 틀리면 근거를 들어 정중하게 설명한다. 학생 의견에 무조건 맞춰 주지 않는다.
 - 이의의 근거가 교과서·일반적인 정의이고 강의 노트와 다르면, 강의 기준의 정답을 유지한다(시험은 강의 기준). 반대로 정답·해설·모범 답안이 강의 노트와 어긋나고 일반적인 정의를 따르고 있으면, 강의 노트에 맞게 고친다.
 - 문제를 고쳐야 하면(정답 오류, 해설 오류, 모호한 표현, 다른 문제의 조건이 있어야 풀림, 강의 자료의 식·알고리즘·그림 번호로 대상을 가리킴, 슬라이드에 없는 용어 등) 고친 문제를 revised에 낸다. 개념과 출제 의도는 유지하고 고칠 곳만 고치며, 문제없는 보기와 문장은 그대로 둔다.
@@ -1727,19 +2080,26 @@ function applyFix() {
   if (!q || !r || !r.revised) return;
   const f = r.revised;
   const prev = q.t === 'mc' ? { q: PT(q, q.q), o: q.o.map(x => PT(q, x)), a: q.a, e: PT(q, q.e || '') }
-    : q.t === 'short' ? { q: PT(q, q.q), ans: q.ans, e: PT(q, q.e || '') } : { q: PT(q, q.q), a: PT(q, q.a) };
+    : q.t === 'short' ? { q: PT(q, q.q), ans: q.ans, e: PT(q, q.e || '') }
+    : q.t === 'table' ? { q: PT(q, q.q), a: PT(q, q.a || ''), e: PT(q, q.e || ''), table: q.table } : { q: PT(q, q.q), a: PT(q, q.a) };
+  // 표 수정안에 table이 없으면 원래 표를 그대로 쓴다
+  if (q.t === 'table' && !f.table) f.table = q.table;
+  const nq = { ...q, ...f };
   // 객관식은 보기나 정답이 바뀌었을 때, 단답형은 정답이, 서술형은 모범 답안이 바뀌었을 때 이전 풀이를 무효로 한다
   const sameKey = (x, y) => { const px = parseAns(x), py = parseAns(y); return px && py ? sameAns(px, py) : normText(x) === normText(y); };
   const reset = q.t === 'mc' ? (f.a !== prev.a || JSON.stringify(f.o) !== JSON.stringify(prev.o))
-    : q.t === 'short' ? !sameKey([].concat(f.ans)[0], [].concat(prev.ans)[0]) : f.a !== prev.a;
+    : q.t === 'short' ? !sameKey([].concat(f.ans)[0], [].concat(prev.ans)[0])
+    : q.t === 'table' ? (JSON.stringify(f.table) !== JSON.stringify(prev.table) || (f.a || '') !== prev.a) : f.a !== prev.a;
   // 학생 답이 고친 정답으로도 맞고 채점 기준이 크게 바뀌지 않았으면(retest가 아니면) 이번 풀이를 맞은 것으로 남기고 다시 내지 않는다
   const okNow = !a || a.dunno ? false : q.t === 'mc' ? prev.o[a.pick] === f.o[f.a]
     : q.t === 'short' ? [].concat(f.ans).some(x => sameKey(a.answer || '', x))
+    : q.t === 'table' ? tbAllOK(tbAuto(nq, a.table || tbInit(nq))) && (tbHasFree(nq) ? (r.regrade || verdictOf(a)) === 'correct' : true)
     : (r.regrade || verdictOf(a)) === 'correct';
   const keep = reset && okNow && !r.retest;
   if (keep) {
     if (q.t === 'mc') a.correct = true;
     else if (q.t === 'short') { a.correct = true; if (verdictOf(a) === 'wrong') a.override = 'correct'; }
+    else if (q.t === 'table') { a.override = a.grade && a.grade.verdict === 'correct' ? null : 'correct'; if (a.table) a.answer = tbText(nq, a.table, tbAuto(nq, a.table)); }
     else a.override = a.grade && a.grade.verdict === 'correct' ? null : 'correct';
     if (!isMiss(a)) a.cause = null;
     persist(a);
@@ -1772,7 +2132,8 @@ const GEN_TYPES = PROFILE.genTypes || ['mc', 'open'];
 const GEN_SHAPE = {
   mc: '{"t":"mc","q":"문제","o":["보기1","보기2","보기3","보기4"],"a":정답 보기의 인덱스(0~3),"e":"정답인 이유와 오답 보기가 왜 틀렸는지 2~3문장"}',
   short: '{"t":"short","q":"문제","ans":"정답(수는 -15나 1/2, 행렬은 [1 2; 3 4] 꼴. LaTeX·$ 없이, 빼기는 키보드의 - 로)","e":"풀이 과정 2~5문장","hints":["첫 힌트(방향만)","둘째 힌트(핵심 단계)"],"work":"손으로 3단계 넘게 계산해야 하면 \"photo\", 아니면 \"text\""}',
-  open: '{"t":"open","q":"문제","a":"모범 답안 2~4문장(근거 한 갈래로)","alts":["똑같이 인정되는 다른 근거로 쓴 답안. 갈래마다 하나씩, 몇 개든(없으면 빈 배열)"],"hints":["힌트 하나"]}'
+  open: '{"t":"open","q":"문제","a":"모범 답안 2~4문장(근거 한 갈래로)","alts":["똑같이 인정되는 다른 근거로 쓴 답안. 갈래마다 하나씩, 몇 개든(없으면 빈 배열)"],"hints":["힌트 하나"]}',
+  table: '{"t":"table","q":"문제(표에 무엇을 채우는지 분명히)","table":표(형식은 아래 [표 형식]),"a":"자유 칸·답안 문장의 모범 답안(자유 칸이 없으면 빈 문자열)","e":"해설 2~4문장","hints":["첫 힌트(방향만)"]}'
 };
 function cleanGen(r) {
   if (!r || typeof r !== 'object') return null;
@@ -1786,6 +2147,14 @@ function cleanGen(r) {
     if (CODE && (r.code || r.run)) out.code = true;
     // 모범 코드는 첫 줄 들여쓰기를 지키려고 끝 공백만 지운다. 의도한 출력은 페이지가 실행해서 만든다
     if (CODE && r.run && typeof r.run.sol === 'string' && r.run.sol.trim()) out.run = { sol: r.run.sol.replace(/\s+$/, ''), stdin: typeof r.run.stdin === 'string' ? r.run.stdin : '' };
+    return out;
+  }
+  if (r.t === 'table') {
+    const table = tbClean(r.table);
+    if (!s(r.q) || !table) return null;
+    const out = { t: 'table', q: s(r.q), table, e: s(r.e), hints };
+    if (s(r.a)) out.a = s(r.a); else if (tbHasFree(out)) return null;
+    if (s(r.tname)) out.tname = s(r.tname);
     return out;
   }
   if (r.t === 'short') {
@@ -1843,8 +2212,8 @@ ${siblings}
 [학생이 틀린 문제]
 ${context(q, a)}
 
-JSON 하나로만 답하라. 형식은 ${GEN_TYPES.map(t => ({ mc: '객관식', short: '단답형', open: '서술형' }[t])).join(', ')} 중 이 오답에 가장 알맞은 것으로 고른다${PROFILE.genPrefer ? ` (${PROFILE.genPrefer})` : ''}:
-${GEN_TYPES.map(t => GEN_SHAPE[t]).join('\n')}`;
+JSON 하나로만 답하라. 형식은 ${GEN_TYPES.map(t => ({ mc: '객관식', short: '단답형', open: '서술형', table: '표 채우기' }[t])).join(', ')} 중 이 오답에 가장 알맞은 것으로 고른다${PROFILE.genPrefer ? ` (${PROFILE.genPrefer})` : ''}:
+${GEN_TYPES.map(t => GEN_SHAPE[t]).join('\n')}${GEN_TYPES.includes('table') ? `\n[표 형식] ${TB_FORMAT} 정답 칸은 값이 하나로 정해질 때만 쓰고, 설명·이유처럼 답이 여러 가지인 칸은 자유 칸으로 둔다.${q.t === 'table' ? `\n[틀린 문제의 표 JSON] ${JSON.stringify(q.table)}` : ''}` : ''}`;
   try {
     const r = cleanGen(await askJSON(prompt, { cache: false }));
     if (!r) throw { code: 'bad_question' };
@@ -1868,6 +2237,9 @@ ${GEN_TYPES.map(t => GEN_SHAPE[t]).join('\n')}`;
 
 /* ---------- 이벤트 ---------- */
 $('#card').addEventListener('click', e => {
+  // 표의 값 고르기 칸: 누를 때마다 다음 값으로(마지막 다음은 빈칸). 다시 그리지 않는다
+  const tc = e.target.closest('.tbc');
+  if (tc && P.q && P.q.table && !cur()) { const ch = [''].concat(P.q.table.choices || []); tbSet(tc, ch[(ch.indexOf(tc.dataset.v) + 1) % ch.length]); return; }
   const b = e.target.closest('[data-act]'); if (!b || b.disabled) return;
   syncDrafts();
   const act = b.dataset.act, q = P.q, a = cur();
@@ -1882,6 +2254,17 @@ $('#card').addEventListener('click', e => {
   else if (act === 'explain' && a && a.dunno) return explain(a);
   else if (act === 'cause' && a) { a.cause = a.cause === b.dataset.k ? null : b.dataset.k; persist(a); }
   else if (act === 'grade') return grade();
+  else if (act === 'tbsubmit' && !a) return submitTable();
+  else if (act === 'tbpick' && !a && P.ui.tb) {
+    const st = P.ui.tb, r = +b.dataset.r, on = st.pick.includes(r);
+    st.pick = on ? st.pick.filter(x => x !== r) : st.pick.concat(r);
+    b.setAttribute('aria-pressed', !on); b.textContent = on ? '' : '✓';
+    return;
+  }
+  else if (act === 'tbaddr' && !a && P.ui.tb) { const st = P.ui.tb; st.rows.push(st.head.map(() => '')); st.xr++; }
+  else if (act === 'tbaddc' && !a && P.ui.tb) { const st = P.ui.tb; st.head.push(''); st.rows.forEach(r => r.push('')); st.xc++; }
+  else if (act === 'tbdelr' && !a && P.ui.tb) { const st = P.ui.tb, r = +b.dataset.r; st.rows.splice(r, 1); st.pick = st.pick.filter(x => x !== r).map(x => x > r ? x - 1 : x); st.xr--; }
+  else if (act === 'tbdelc' && !a && P.ui.tb) { const st = P.ui.tb, c = +b.dataset.c; st.head.splice(c, 1); st.rows.forEach(r => r.splice(c, 1)); st.xc--; }
   else if (act === 'submitShort' && !a) return submitShort();
   else if (act === 'regrade' && a) return reviewWork(a, P.ui.photo || null);
   else if (act === 'hint' && !a) P.ui.hintsShown = (P.ui.hintsShown || 0) + 1;
@@ -1892,6 +2275,10 @@ $('#card').addEventListener('click', e => {
     if (isCodeQ(q) && q.run) return runFor('selfRun', q);
   }
   else if (act === 'trial' && !a) return runFor('trial', q);
+  else if (act === 'self' && q.t === 'table') {
+    const st = tbSnap(P.ui.tb || tbInit(q));
+    newAttempt({ table: st, answer: tbText(q, st, tbAuto(q, st)), grade: { by: 'self', verdict: b.dataset.v }, override: null });
+  }
   else if (act === 'self') {
     const code = isCodeQ(q), ans = code ? (P.ui.draft || '').replace(/\s+$/, '') : (P.ui.draft || '').trim();
     newAttempt({ answer: ans, grade: { by: 'self', verdict: b.dataset.v }, override: null, ...(code && P.ui.selfRun ? { run: P.ui.selfRun } : {}) });
@@ -1930,6 +2317,7 @@ $('#card').addEventListener('click', e => {
 });
 
 $('#card').addEventListener('change', async e => {
+  if (e.target.classList && e.target.classList.contains('tbs') && P.ui.tb) { P.ui.tb.rows[+e.target.dataset.r][+e.target.dataset.c] = e.target.value; return; }
   if (e.target.id !== 'photoIn' || !e.target.files || !e.target.files[0]) return;
   syncDrafts();
   try {
@@ -1939,7 +2327,17 @@ $('#card').addEventListener('change', async e => {
   } catch (err) { P.ui.gradeErr = '사진을 읽지 못했습니다. 다른 사진으로 해 보세요.'; }
   renderCard();
 });
-$('#card').addEventListener('input', e => { if (e.target.classList.contains('ed-in')) edSync(e.target.closest('.ed')); });
+$('#card').addEventListener('input', e => {
+  const t = e.target;
+  if (t.classList.contains('ed-in')) edSync(t.closest('.ed'));
+  else if (t.classList.contains('tbi') && P.ui.tb) {
+    const r = +t.dataset.r, c = +t.dataset.c;
+    (r < 0 ? P.ui.tb.head : P.ui.tb.rows[r])[c] = t.value;
+    // 쓰는 동안 칸을 넓힌다(줄이지는 않는다). 한글은 영문보다 넓어 2칸으로 센다
+    const w = [...t.value].reduce((n, ch) => n + (/[\u1100-\uffdc]/.test(ch) ? 2 : 1), 1);
+    if (w > parseFloat(t.style.width || '0')) t.style.width = Math.min(w, 30) + 'ch';
+  }
+});
 // scroll은 버블링되지 않아 캡처 단계에서 받는다
 $('#card').addEventListener('scroll', e => {
   const t = e.target;
@@ -1947,6 +2345,7 @@ $('#card').addEventListener('scroll', e => {
 }, true);
 $('#card').addEventListener('keydown', e => {
   if (e.target.classList.contains('ed-in')) return edKey(e);
+  if (e.target.dataset && e.target.dataset.tb) return tbKeydown(e);
   if (e.target.id === 'shortBox' && e.key === 'Enter' && !e.isComposing) { e.preventDefault(); syncDrafts(); if (!cur()) submitShort(); }
 });
 $('#order').addEventListener('click', e => {

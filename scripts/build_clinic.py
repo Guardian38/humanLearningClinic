@@ -106,14 +106,18 @@ def validate(d):
                 warns.append(f"{tag}: 정답 {keys}가 수·행렬 꼴이 아니라 글자 그대로 비교합니다")
             if not q.get("e"):
                 warns.append(f"{tag}: 풀이·해설(e)이 없습니다")
+        elif t == "table":
+            e2, w2 = validate_table(q, tag)
+            errs += e2
+            warns += w2
         else:
-            errs.append(f"{tag}: t는 'mc', 'short', 'open' 중 하나여야 합니다")
+            errs.append(f"{tag}: t는 'mc', 'short', 'open', 'table' 중 하나여야 합니다")
         hints = q.get("hints")
         if hints is not None and not (isinstance(hints, list) and all(isinstance(h, str) and h for h in hints)):
             errs.append(f"{tag}: hints는 문자열 목록이어야 합니다")
         if q.get("work") not in (None, "photo", "text"):
             errs.append(f"{tag}: work는 'photo' 또는 'text'여야 합니다")
-        texts = [q.get("q", "")] + (q.get("o") or []) + (hints or []) + [q.get("e", "") if t in ("mc", "short") else q.get("a", "")] + (q.get("alts") or [])
+        texts = [q.get("q", "")] + (q.get("o") or []) + (hints or []) + [q.get("e", "") if t in ("mc", "short") else q.get("a", "")] + (q.get("alts") or []) + ([q.get("e", "")] if t == "table" else [])
         for s in texts:
             if not isinstance(s, str):
                 continue
@@ -125,7 +129,7 @@ def validate(d):
                 warns.append(f"{tag}: '$' 개수가 홀수라 수식이 깨질 수 있습니다: {s[:50]}")
                 break
         # 식과 문장 나누기(question-rules.md 1절 7번). 보기·힌트는 한 줄이라 보지 않는다
-        prose = [q.get("q", "")] + [q.get("e", "") if t in ("mc", "short") else q.get("a", "")] + (q.get("alts") or [])
+        prose = [q.get("q", "")] + [q.get("e", "") if t in ("mc", "short") else q.get("a", "")] + (q.get("alts") or []) + ([q.get("e", "")] if t == "table" else [])
         for s in prose:
             if not isinstance(s, str):
                 continue
@@ -170,8 +174,11 @@ def validate(d):
     pl = prof.get("photoLimit")
     if pl is not None and not (isinstance(pl, dict) and isinstance(pl.get("n"), int) and isinstance(pl.get("of"), int) and 0 <= pl["n"] < pl["of"]):
         errs.append("profile.photoLimit는 {\"n\": 2, \"of\": 5}처럼 n < of인 정수여야 합니다")
-    if set(prof.get("genTypes") or []) - {"mc", "short", "open"}:
-        errs.append("profile.genTypes에는 'mc', 'short', 'open'만 쓸 수 있습니다")
+    if set(prof.get("genTypes") or []) - {"mc", "short", "open", "table"}:
+        errs.append("profile.genTypes에는 'mc', 'short', 'open', 'table'만 쓸 수 있습니다")
+    ta = prof.get("tableAlias")
+    if ta is not None and not (isinstance(ta, dict) and all(isinstance(v, list) and all(isinstance(x, str) for x in v) for v in ta.values())):
+        errs.append("profile.tableAlias는 {\"T\": [\"참\", \"t\"]}처럼 대표 값 → 같이 인정할 표기 목록이어야 합니다")
     tools = set(prof.get("tools") or [])
     if tools - KNOWN_TOOLS:
         errs.append(f"알 수 없는 도구: {sorted(tools - KNOWN_TOOLS)} (쓸 수 있는 것: {sorted(KNOWN_TOOLS)})")
@@ -193,6 +200,80 @@ def validate(d):
                 errs.append(f"guide.map에 클리닉에 없는 개념 id가 있습니다: {bad}")
             if not guide.get("url"):
                 warns.append("guide.url이 없어 가이드 링크가 나오지 않습니다. 가이드를 게시한 뒤 guide.json에 url을 적고 가이드를 다시 빌드하세요")
+    return errs, warns
+
+
+TB_MAX_ROWS, TB_MAX_COLS = 40, 12  # 템플릿의 TB_MAX와 같게
+
+
+def validate_table(q, tag):
+    """표 문제(t: table) 검사. 칸: 문자열(주어진 칸), {"a": 정답}(정답 칸), {}/{"ph": 안내}(자유 칸)"""
+    errs, warns = [], []
+    t = q.get("table")
+    if not isinstance(t, dict) or not isinstance(t.get("head"), list) or not isinstance(t.get("rows"), list):
+        return [f"{tag}: table은 {{\"head\": [...], \"rows\": [[...], ...]}} 꼴이어야 합니다"], warns
+    head, rows = t["head"], t["rows"]
+    if not head or len(head) > TB_MAX_COLS:
+        errs.append(f"{tag}: table.head는 칸 1~{TB_MAX_COLS}개여야 합니다")
+    if not rows or len(rows) > TB_MAX_ROWS:
+        errs.append(f"{tag}: table.rows는 줄 1~{TB_MAX_ROWS}개여야 합니다")
+    if any(not isinstance(r, list) or len(r) != len(head) for r in rows):
+        errs.append(f"{tag}: table.rows의 모든 줄은 칸 수가 head와 같아야 합니다({len(head)}칸)")
+        return errs, warns
+    kinds = {"given": 0, "key": 0, "free": 0}
+    keys = []
+    for c in head + [x for r in rows for x in r]:
+        if isinstance(c, (int, float)) or isinstance(c, str) and c != "":
+            kinds["given"] += 1
+        elif c is None or c == "" or isinstance(c, dict) and "a" not in c:
+            kinds["free"] += 1
+            if isinstance(c, dict) and set(c) - {"ph"}:
+                errs.append(f"{tag}: 자유 칸에는 ph(안내 글)만 쓸 수 있습니다: {c}")
+        elif isinstance(c, dict):
+            a = c["a"] if isinstance(c["a"], list) else [c["a"]]
+            if not a or not all(isinstance(x, (str, int, float)) and str(x).strip() for x in a):
+                errs.append(f"{tag}: 정답 칸의 a는 문자열이나 문자열 목록이어야 합니다: {c}")
+            kinds["key"] += 1
+            keys.append([str(x) for x in a])
+            if set(c) - {"a", "ph"}:
+                errs.append(f"{tag}: 정답 칸에는 a와 ph만 쓸 수 있습니다: {c}")
+        else:
+            errs.append(f"{tag}: 표 칸은 문자열, {{\"a\": …}}, {{}} 가운데 하나여야 합니다: {c!r}")
+    ch = t.get("choices")
+    if ch is not None:
+        if not (isinstance(ch, list) and 2 <= len(ch) <= 6 and all(isinstance(x, str) and x.strip() for x in ch)):
+            errs.append(f"{tag}: table.choices는 값 2~6개의 문자열 목록이어야 합니다")
+        else:
+            norm = lambda x: re.sub(r"\s", "", str(x)).lower()
+            bad = [k[0] for k in keys if not any(norm(x) in map(norm, ch) for x in k)]
+            if bad:
+                errs.append(f"{tag}: 정답 칸 값 {sorted(set(bad))[:5]}이 choices {ch}에 없습니다(학생이 넣을 수 없음)")
+            if any(isinstance(c, dict) and c.get("ph") for c in [x for r in rows for x in r]):
+                warns.append(f"{tag}: choices가 있으면 본문 칸은 단추라 ph(안내 글)가 보이지 않습니다")
+    g = t.get("grow")
+    if g is not None and not (isinstance(g, dict) and set(g) <= {"rows", "cols"} and all(isinstance(v, bool) for v in g.values())):
+        errs.append(f"{tag}: table.grow는 {{\"rows\": true, \"cols\": false}} 꼴이어야 합니다")
+    pk = t.get("pick")
+    if pk is not None:
+        a = pk.get("a") if isinstance(pk, dict) else None
+        if not (isinstance(a, list) and all(isinstance(i, int) and 0 <= i < len(rows) for i in a)):
+            errs.append(f"{tag}: table.pick은 {{\"label\": …, \"a\": [본문 줄 번호(0부터)]}} 꼴이어야 합니다")
+    note = t.get("note")
+    if note is not None and not (note is True or isinstance(note, str) and note.strip()):
+        errs.append(f"{tag}: table.note는 true 또는 안내 글이어야 합니다")
+    grow = isinstance(g, dict) and (g.get("rows") or g.get("cols"))
+    if not kinds["key"] and not kinds["free"] and not grow and pk is None and not note:
+        errs.append(f"{tag}: 표에 채울 칸이 없습니다")
+    if (kinds["free"] or grow or note) and not (isinstance(q.get("a"), str) and q["a"].strip()):
+        errs.append(f"{tag}: 자유 칸·줄 더하기·답안 문장이 있는 표는 모범 답안(a)이 있어야 합니다(Claude 채점 기준)")
+    if not q.get("e"):
+        warns.append(f"{tag}: 해설(e)이 없습니다")
+    if q.get("tname") is not None and not (isinstance(q["tname"], str) and q["tname"].strip()):
+        errs.append(f"{tag}: tname(표 이름)은 문자열이어야 합니다")
+    for c in head + [x for r in rows for x in r]:
+        if isinstance(c, str) and re.search(r"<[a-z/]|\$", c, re.I):
+            warns.append(f"{tag}: 표 칸 글자에 HTML·수식이 있습니다. 칸은 글자 그대로 비교·전송되니 평문으로 쓰세요: {c[:40]}")
+            break
     return errs, warns
 
 
@@ -361,7 +442,7 @@ def main():
     n = len(d["questions"])
     print(f"작성: {out} ({len(page):,}자) · 단원 {len(d['units'])} · 개념 {len(d['concepts'])} · 문제 {n} "
           f"(객관식 {sum(q['t'] == 'mc' for q in d['questions'])}, 단답형 {sum(q['t'] == 'short' for q in d['questions'])}, "
-          f"서술형 {sum(q['t'] == 'open' for q in d['questions'])}, 종이 풀이 {sum(q.get('work') == 'photo' for q in d['questions'])})")
+          f"서술형 {sum(q['t'] == 'open' for q in d['questions'])}, 표 {sum(q['t'] == 'table' for q in d['questions'])}, 종이 풀이 {sum(q.get('work') == 'photo' for q in d['questions'])})")
     sys.exit(0 if ok else 1)
 
 
