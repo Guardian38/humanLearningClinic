@@ -16,6 +16,7 @@ guide.json
   "unitFormat": "Ch.{u}",                              단원 이름표. 클리닉의 unitFormat과 같게
   "url": "https://claude.ai/artifact/…",               (게시 후) 이 가이드의 주소. 클리닉 링크에 쓴다
   "clinic": "https://claude.ai/artifact/…",            (선택) 약점 클리닉 주소. 상단 바에 링크
+  "search": "(선택) 검색용 설명 2~4문장",              claude:search meta. 없으면 제목과 단원 이름으로 만든다
   "home": "home.html",                                 (선택) 첫 화면 카드 아래에 붙일 조각(개념 연결 지도 등)
   "units": [{"key": "1", "title": "단원 이름", "file": "units/1.html",
              "kicker": "(선택) 교재 장·절", "heading": "(선택) 단원 큰 제목", "intro": "(선택) 단원 머리말 HTML",
@@ -44,7 +45,7 @@ from html.parser import HTMLParser
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "..", "assets", "guide_template.html")
 sys.path.insert(0, HERE)
-from build_summary import shared_parts  # noqa: E402  코드 색 규칙의 원본은 클리닉 템플릿 하나
+from build_summary import search_meta, shared_parts  # noqa: E402  코드 색 규칙의 원본은 클리닉 템플릿 하나
 
 KEY_OK = re.compile(r"^[\w.-]+$")
 # 강의 자료의 번호 참조. 자가 점검 문제 글·보기에 쓰지 않는다(build_clinic.py의 LECTURE_REF와 같게 유지)
@@ -282,7 +283,12 @@ def main():
     for k, v in {"/*@@CODE_VARS_LIGHT@@*/": sh["code-vars-light"], "/*@@CODE_VARS_DARK@@*/": sh["code-vars-dark"],
                  "/*@@CODE_CSS@@*/": sh["code-css"], "<!--@@CODE_JS@@-->": code_js,
                  "/*@@CONFIG@@*/null": json.dumps(cfg, ensure_ascii=False).replace("</", "<\\/"),
-                 "@@TITLE@@": html.escape(g["title"]), "@@KICKER@@": html.escape(g.get("kicker", "")), "@@LEDE@@": g.get("lede", ""),
+                 "@@TITLE@@": html.escape(g["title"]),
+                 "@@SEARCH@@": search_meta(g["title"], "강의 내용을 단원별로 왜, 직관, 식, 직접 해 보는 실습, 자주 하는 오해 순서로 "
+                                           "설명하는 개념 이해 가이드 페이지다. 단원 카드에서 골라 읽고, 용어 카드 팝업과 그림, 조작하는 실습이 있다.",
+                                           [u.get("title", "") for u in units], "교재 해설서, 강의 노트, 학습 안내서와 비슷하다.",
+                                           g.get("search")),
+"@@KICKER@@": html.escape(g.get("kicker", "")), "@@LEDE@@": g.get("lede", ""),
                  "<!--@@HOME@@-->": home, "<!--@@UNITS@@-->": "\n\n".join(sections)}.items():
         page = page.replace(k, v)
     open(out, "w", encoding="utf-8").write(page)
