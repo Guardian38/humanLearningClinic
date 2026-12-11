@@ -972,13 +972,14 @@ function fillCodeHTML(q, mode, a) {
   const src = String(q.fill || ''), lang = q.lang || (CODE && CODE.lang) || '';
   const drafts = P.ui.fillDraft || [];
   // 입력칸 너비는 문제 안에서 모두 같게 한다(빈칸마다 다르면 정답 길이가 드러난다)
+  // 가장 긴 인정 답이 다 보이게 ch로 준다(size 속성만으로는 글꼴 평균 폭으로 계산돼 고정폭 글자 수보다 좁아진다)
   const w = Math.max(8, ...(q.ans || []).map((_, k) => Math.max(0, ...fillKeys(q, k).map(x => x.length)) + 2));
   let out = '', i = 0;
   for (const m of src.matchAll(FILL_MARK)) {
     out += hlCode(src.slice(i, m.index), lang);
     const k = +m[1] - 1, keys = fillKeys(q, k);
     if (mode === 'input') {
-      out += `<span class="bnum">${BN(k)}</span><input type="text" class="blank" data-i="${k}" size="${w}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="빈칸 ${k + 1}" value="${esc(drafts[k] || '')}">`;
+      out += `<span class="bnum">${BN(k)}</span><input type="text" class="blank" data-i="${k}" size="${w}" style="width:${w}ch" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="빈칸 ${k + 1}" value="${esc(drafts[k] || '')}">`;
     } else if (mode === 'result') {
       const v = (a.answers || [])[k] || '', ok = !!(a.blanks || [])[k];
       out += `<span class="bnum">${BN(k)}</span>` + (ok ? `<span class="bres ok">${esc(v)}</span>` : `${v ? `<span class="bres bad">${esc(v)}</span>` : ''}<span class="bres key">${esc(keys[0] || '')}</span>`);
