@@ -30,6 +30,8 @@ DEPENDENT = re.compile(r"위 문제|앞 문제|앞의 (예제|문제|실험)|같
 LECTURE_REF = re.compile(r"(?:식|수식|알고리즘|그림|표|예제|정리|정의)\s*\(?\d+[.-]\d+\)?|라인\s*\d+")
 # 이름 없이 괄호만 남은 식 번호 "(5.23)". 좌표·소수와 헷갈릴 수 있어 경고만 한다($…$ 수식 밖만 본다)
 BARE_EQNO = re.compile(r"(?<![\w)])\(\d+\.\d+\)(?!\s*[,^_])")
+sys.path.insert(0, HERE)
+from build_summary import search_meta  # noqa: E402  claude:search 설명은 세 빌드가 같은 함수로 만든다
 
 
 INLINE_MATH = re.compile(r"(?<![\\$])\$(?!\$)([^$]+?)(?<!\\)\$")
@@ -353,7 +355,11 @@ def main():
     embed_figs(d, os.path.dirname(os.path.abspath(src)))
     tpl = open(TEMPLATE, encoding="utf-8").read()
     data = json.dumps(d, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    page = tpl.replace("@@TITLE@@", html.escape(d["title"])).replace("/*@@DATA@@*/null", data)
+    search = search_meta(d["title"], "강의 자료로 만든 시험 대비 약점 클리닉 페이지다. 개념별 숙련도와 간격 복습으로 객관식, 단답형, "
+                                     "서술형 문제를 골라 내고, 페이지 안의 Claude가 서술형 답을 채점하고 오개념을 짚어 후속 문제를 낸다.",
+                         list(d["units"].values()), "적응형 퀴즈, 문제 은행, 플래시카드 복습 앱과 비슷하다.", d.get("search"))
+    page = (tpl.replace("@@TITLE@@", html.escape(d["title"])).replace("@@SEARCH@@", search)
+            .replace("/*@@DATA@@*/null", data))
     if d.get("lede"):
         page = re.sub(r'<p class="lede">.*?</p>', lambda m: f'<p class="lede">{d["lede"]}</p>', page, count=1, flags=re.S)
     ok = check_js(page, pylib)

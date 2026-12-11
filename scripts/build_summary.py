@@ -36,6 +36,33 @@ def shared_parts():
     return parts
 
 
+SEARCH_MAX = 590  # claude:search 설명은 600자 미만이어야 한다
+
+
+def search_meta(title, what, names=(), like="", given=None):
+    """<meta name="claude:search">의 content 값(속성용으로 이스케이프)을 만든다.
+
+    claude.ai 아티팩트 서버는 게시하는 모든 페이지에 이 태그를 요구한다(2~4문장, 600자 미만).
+    given: 작성자가 subject.json·guide.json의 "search"에 직접 쓴 설명. 있으면 그대로 쓰고 길이만 자른다.
+    names: 페이지에 보이는 단원·절 이름. 길이를 넘으면 뒤에서부터 빼고 "등"을 붙인다.
+    """
+    def clean(s):
+        s = re.sub(r"<[^>]+>", "", s or "")
+        s = re.sub(r"\\[a-zA-Z]+|[$`*★]", "", s)
+        return re.sub(r"\s+", " ", html.unescape(s)).strip()
+
+    if given:
+        return html.escape(clean(given)[:SEARCH_MAX], quote=True)
+    names = [n for n in (clean(n) for n in names) if n]
+    head, tail = f"{clean(title)}: {what}", f" {like}" if like else ""
+    for k in range(len(names), -1, -1):
+        scope = f" 다루는 범위: {', '.join(names[:k])}{' 등' if k < len(names) else ''}." if k else ""
+        text = head + scope + tail
+        if len(text) <= SEARCH_MAX:
+            break
+    return html.escape(text[:SEARCH_MAX], quote=True)
+
+
 def inline(s):
     s = html.escape(s, quote=False)
     # 코드 조각은 빼 두었다가 마지막에 넣는다(안의 `*`, `[p1]`을 서식으로 읽지 않게)
@@ -191,7 +218,12 @@ def toc_html(toc):
     return "".join(out)
 
 
-PAGE = r"""<title>{title}</title>
+PAGE = r"""<!DOCTYPE html>
+<html lang="ko">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{title}</title>
+<meta name="claude:search" content="{search}">
 <meta name="claude:viewport-fit-sides" content="cover">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -419,7 +451,10 @@ def main():
     if not title:
         sys.exit("오류: '# 제목' 줄이 없습니다")
     sh = shared_parts()
-    page = PAGE.format(title=html.escape(title), title_html=inline(title), lede=inline(lede), toc=toc_html(toc), body=body,
+    search = search_meta(title, "강의 자료를 시험 공부용으로 정리한 과목 요약본 페이지다. 큰 절 목차와 용어 찾기 상자가 있고, "
+                                "항목마다 정의, 식, 코드 예와 슬라이드 쪽수 근거를 한 장에 모았다.",
+                         [t for _, t, _ in toc], "요약 노트, 치트시트, 정리본과 비슷하다.")
+    page = PAGE.format(title=html.escape(title), search=search, title_html=inline(title), lede=inline(lede), toc=toc_html(toc), body=body,
                        code_vars_light=sh["code-vars-light"], code_vars_dark=sh["code-vars-dark"],
                        code_css=sh["code-css"], code_js=sh["code-js"], langs=str(langs).replace("'", '"'))
     open(sys.argv[2], "w", encoding="utf-8").write(page)
