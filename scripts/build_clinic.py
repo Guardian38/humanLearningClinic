@@ -26,6 +26,33 @@ KNOWN_RUNNERS = {"js", "pyodide"}
 ANS_OK = re.compile(r"^(?:[^=]*=\s*)?[\[(]?\s*-?\d+(?:[./]-?\d+)?(?:[\s,;]+-?\d+(?:[./]-?\d+)?)*\s*[\])]?$")
 FILL_MARK = re.compile(r"\[\[(\d+)\]\]")
 DEPENDENT = re.compile(r"위 문제|앞 문제|앞의 (예제|문제|실험)|같은 조건|같은 행렬|이전 문제")
+# 강의 자료의 번호 참조(question-rules.md 1절 1번). 문제·보기·힌트에 있으면 오류. 해설(e)은 검사하지 않는다
+# build_guide.py의 LECTURE_REF와 같게 유지한다
+LECTURE_REF = re.compile(r"(?:식|수식|알고리즘|그림|표|예제|정리|정의)\s*\(?\d+[.-]\d+\)?|라인\s*\d+")
+# 이름 없이 괄호만 남은 식 번호 "(5.23)". 좌표·소수와 헷갈릴 수 있어 경고만 한다($…$ 수식 밖만 본다)
+BARE_EQNO = re.compile(r"(?<![\w)])\(\d+\.\d+\)(?!\s*[,^_])")
+sys.path.insert(0, HERE)
+from build_summary import search_meta  # noqa: E402  claude:search 설명은 세 빌드가 같은 함수로 만든다
+
+
+INLINE_MATH = re.compile(r"(?<![\\$])\$(?!\$)([^$]+?)(?<!\\)\$")
+SENTENCE_END = re.compile(r"(?<=[.?!])\s+|(?<=다\.)|(?<=요\.)|<br\s*/?>")
+# 한 문장에 등호 식이 이만큼 있으면 블록으로 빼라고 경고한다
+EQ_PER_SENTENCE = 3
+
+
+def math_layout_warn(s):
+    """문장 안 수식이 블록으로 빠져야 하는 꼴이면 경고 문구를, 아니면 None을 돌려준다."""
+    s = re.sub(r"<(pre|code)[^>]*>[\s\S]*?</\1>", "", s, flags=re.I)
+    s = re.sub(r"\$\$[\s\S]*?\$\$", " ", s)
+    for m in INLINE_MATH.finditer(s):
+        if "\\begin{" in m.group(1):
+            return f"행렬·정렬 수식이 문장 안($…$)에 있습니다. 문장에서 빼서 $$…$$ 블록으로 두세요: ${m.group(1)[:40]}$"
+    for sent in SENTENCE_END.split(s):
+        eqs = [m.group(1) for m in INLINE_MATH.finditer(sent or "") if re.search(r"(?<![<>!\\])=", m.group(1))]
+        if len(eqs) >= EQ_PER_SENTENCE:
+            return f"한 문장에 등호 식이 {len(eqs)}개 이어져 있습니다. $$\\begin{{aligned}}…$$ 블록으로 빼고 설명과 나누세요: {sent.strip()[:60]}"
+    return None
 
 
 def validate(d):
@@ -79,7 +106,7 @@ def validate(d):
             if not keys or not all(isinstance(k, str) and k.strip() for k in keys):
                 errs.append(f"{tag}: 단답형 정답(ans)은 문자열이나 문자열 목록이어야 합니다")
             # 코딩 과목은 출력을 글자로 비교하는 것이 보통이라 경고하지 않는다
-            elif not (d.get("profile") or {}).get("code") and not all(ANS_OK.match(k.strip()) for k in keys):
+            elif not (d.get("profile") or {}).get("code") and not all(ANS_OK.match(re.sub(r"[−‐-―﹣－]", "-", k.strip())) for k in keys):
                 warns.append(f"{tag}: 정답 {keys}가 수·행렬 꼴이 아니라 글자 그대로 비교합니다")
             if not q.get("e"):
                 warns.append(f"{tag}: 풀이·해설(e)이 없습니다")
@@ -123,6 +150,15 @@ def validate(d):
             if len(re.findall(r"(?<!\\)\$", re.sub(r"<(pre|code)[^>]*>[\s\S]*?</\1>", "", s, flags=re.I))) % 2:
                 warns.append(f"{tag}: '$' 개수가 홀수라 수식이 깨질 수 있습니다: {s[:50]}")
                 break
+        # 식과 문장 나누기(question-rules.md 1절 7번). 보기·힌트는 한 줄이라 보지 않는다
+        prose = [q.get("q", "")] + [q.get("e", "") if t in ("mc", "short") else q.get("a", "")] + (q.get("alts") or [])
+        for s in prose:
+            if not isinstance(s, str):
+                continue
+            w = math_layout_warn(s)
+            if w:
+                warns.append(f"{tag}: {w}")
+                break
         f = q.get("fig")
         if f is not None:
             if not isinstance(f, dict) or not (f.get("svg") or f.get("src")):
@@ -131,6 +167,17 @@ def validate(d):
                 errs.append(f"{tag}: fig.alt(그림 설명)가 없습니다. Claude는 채점·검토 때 이 설명으로만 그림을 압니다")
         if DEPENDENT.search(q.get("q", "")):
             warns.append(f"{tag}: 다른 문제에 기대는 표현이 있는지 확인하세요: {q['q'][:60]}")
+        shown = [q.get("q")] + list(q.get("o") or []) + list(q.get("hints") or [])
+        for s in shown:
+            if not isinstance(s, str):
+                continue
+            m = LECTURE_REF.search(s)
+            if m:
+                errs.append(f"{tag}: 문제·보기·힌트에 강의 자료 번호 '{m.group(0)}'가 있습니다. 번호 대신 식·조건·절차를 문제 안에 직접 적으세요(번호는 해설에만): {s[:60]}")
+                continue
+            m = BARE_EQNO.search(re.sub(r"\$[^$]*\$", "", s))
+            if m:
+                warns.append(f"{tag}: 식 번호로 보이는 '{m.group(0)}'가 있습니다. 식 번호면 지우세요: {s[:60]}")
         run = q.get("run")
         if q.get("code") or run is not None:
             if not (d.get("profile") or {}).get("code"):
@@ -342,7 +389,11 @@ def main():
     embed_figs(d, os.path.dirname(os.path.abspath(src)))
     tpl = open(TEMPLATE, encoding="utf-8").read()
     data = json.dumps(d, ensure_ascii=False, separators=(",", ":")).replace("</", "<\\/")
-    page = tpl.replace("@@TITLE@@", html.escape(d["title"])).replace("/*@@DATA@@*/null", data)
+    search = search_meta(d["title"], "강의 자료로 만든 시험 대비 약점 클리닉 페이지다. 개념별 숙련도와 간격 복습으로 객관식, 단답형, "
+                                     "서술형 문제를 골라 내고, 페이지 안의 Claude가 서술형 답을 채점하고 오개념을 짚어 후속 문제를 낸다.",
+                         list(d["units"].values()), "적응형 퀴즈, 문제 은행, 플래시카드 복습 앱과 비슷하다.", d.get("search"))
+    page = (tpl.replace("@@TITLE@@", html.escape(d["title"])).replace("@@SEARCH@@", search)
+            .replace("/*@@DATA@@*/null", data))
     if d.get("lede"):
         page = re.sub(r'<p class="lede">.*?</p>', lambda m: f'<p class="lede">{d["lede"]}</p>', page, count=1, flags=re.S)
     ok = check_js(page, pylib)

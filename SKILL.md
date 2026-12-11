@@ -7,8 +7,8 @@ description: 강의 자료(요약 노트, 슬라이드, 연습문제)로 과목�
 
 이 스킬을 쓰다가 불편이나 버그를 발견하면 스킬 파일(`SKILL.md`, `assets/`, `scripts/`, `references/`, `examples/`)을 고치지 않는다. 다음 순서로 기록만 한다.
 
-1. 스킬 폴더의 프로젝트 메모리(`~/.claude/projects/<스킬 폴더 경로를 인코딩한 이름>/memory/`)에 이의사항을 적는다: 무엇이 불편했나, 원인 추정, 제안하는 수정.
-2. 사용자에게 알리고, 저장소에 알릴 만하면 Issue 초안을 보여 준다. 원본 저장소는 https://github.com/Guardian38/humanLearningClinic 이고 피드백은 그 저장소의 Issues로 받는다.
+1. 스킬 폴더의 프로젝트 메모리(`~/.claude/projects/<스킬 폴더 경로를 인코딩한 이름>/memory/`)에 이의사항을 적는다: 무엇이 불편했나, 원인 추정, 제안하는 수정. 문제 하나가 계기면 문제 id만이 아니라 문제 원문(보기·힌트 포함)과 사용자 이의 원문을 함께 적는다. 나중에 PR이나 Issue를 쓸 때 그대로 인용한다.
+2. 사용자에게 알리고, 저장소에 알릴 만하면 Issue 초안을 보여 준다(계기는 원문으로: `CONTRIBUTING.md` "PR 설명과 Issue"). 원본 저장소는 https://github.com/Guardian38/humanLearningClinic 이고 피드백은 그 저장소의 Issues로 받는다.
 
 스킬 수정과 commit은 사용자가 그 수정을 명시적으로 요청했을 때만 하고, push는 그때도 먼저 묻는다. 고칠 때는 먼저 `CONTRIBUTING.md`를 읽고, 같은 commit에서 `CHANGELOG.md`에 그 형식대로 적는다.
 
@@ -89,6 +89,7 @@ description: 강의 자료(요약 노트, 슬라이드, 연습문제)로 과목�
   "title": "선형대수 약점 클리닉",
   "role": "너는 대학교 2학년 \"선형대수\" 과목(…)의 튜터다. 답은 한국어 존댓말로 쓴다. … 표기는 강의 노트를 따른다: …",
   "lede": "(선택) 머리말 문단 HTML",
+  "search": "(선택) claude:search meta는 빌드가 항상 넣는다(아티팩트 서버 요구). 그 설명 2~4문장을 직접 쓰고 싶을 때만 쓴다. 없으면 제목과 단원 이름으로 만든다",
   "unitFormat": "Ch.{u}",
   "units": {"1": "연립방정식과 행렬", "2": "행렬식"},
   "concepts": {"1.elem": ["기본행렬", "노트 요약 2~5문장. 채점·진단·출제의 기준이 된다"]},

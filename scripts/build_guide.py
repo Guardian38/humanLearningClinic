@@ -16,6 +16,7 @@ guide.json
   "unitFormat": "Ch.{u}",                              단원 이름표. 클리닉의 unitFormat과 같게
   "url": "https://claude.ai/artifact/…",               (게시 후) 이 가이드의 주소. 클리닉 링크에 쓴다
   "clinic": "https://claude.ai/artifact/…",            (선택) 약점 클리닉 주소. 상단 바에 링크
+  "search": "(선택) 검색용 설명 2~4문장",              claude:search meta는 항상 넣는다. 그 문장을 직접 쓸 때만. 없으면 제목과 단원 이름으로 만든다
   "home": "home.html",                                 (선택) 첫 화면 카드 아래에 붙일 조각(개념 연결 지도 등)
   "units": [{"key": "1", "title": "단원 이름", "file": "units/1.html",
              "kicker": "(선택) 교재 장·절", "heading": "(선택) 단원 큰 제목", "intro": "(선택) 단원 머리말 HTML",
@@ -44,9 +45,12 @@ from html.parser import HTMLParser
 HERE = os.path.dirname(os.path.abspath(__file__))
 TEMPLATE = os.path.join(HERE, "..", "assets", "guide_template.html")
 sys.path.insert(0, HERE)
-from build_summary import shared_parts  # noqa: E402  코드 색 규칙의 원본은 클리닉 템플릿 하나
+from build_summary import search_meta, shared_parts  # noqa: E402  코드 색 규칙의 원본은 클리닉 템플릿 하나
 
 KEY_OK = re.compile(r"^[\w.-]+$")
+# 강의 자료의 번호 참조. 자가 점검 문제 글·보기에 쓰지 않는다(build_clinic.py의 LECTURE_REF와 같게 유지)
+LECTURE_REF = re.compile(r"(?:식|수식|알고리즘|그림|표|예제|정리|정의)\s*\(?\d+[.-]\d+\)?|라인\s*\d+")
+BARE_EQNO = re.compile(r"(?<![\w)])\(\d+\.\d+\)(?!\s*[,^_])")
 
 
 class Scan(HTMLParser):
@@ -193,6 +197,15 @@ def main():
                     continue  # 처음 나온 절이 그 개념의 본 절
                 text = re.sub(r"\s+", " ", h["text"]).strip()
                 cmap[cid] = {"label": f"{tag} · {text}", "anchor": f"c-{cid}"}
+        # 자가 점검의 문제 글·보기에 강의 자료 번호가 있으면 오류(question-rules.md 1절 1번, build_clinic.py와 같은 식)
+        for m in re.finditer(r'<div class="qtext">([\s\S]*?)</div>\s*(<ol>[\s\S]*?</ol>)?', body):
+            shown = m.group(1) + " " + (m.group(2) or "")
+            ref = LECTURE_REF.search(shown)
+            ln = body.count("\n", 0, m.start()) + 1
+            if ref:
+                errs.append(f"{tag} {ln}행 자가 점검: 강의 자료 번호 '{ref.group(0)}'가 있습니다. 번호 대신 식·조건을 문제 안에 직접 적으세요(번호는 해설에만)")
+            elif BARE_EQNO.search(re.sub(r"\$[^$]*\$", "", shown)):
+                warns.append(f"{tag} {ln}행 자가 점검: 식 번호로 보이는 '{BARE_EQNO.search(re.sub(r'[$][^$]*[$]', '', shown)).group(0)}'가 있습니다. 식 번호면 지우세요")
         qids = [q["id"] for q in sc.qs if q["id"]]
         if len(set(qids)) != len(qids):
             errs.append(f"{tag}: 자가 점검 data-id가 겹칩니다: {sorted({x for x in qids if qids.count(x) > 1})}")
@@ -270,7 +283,12 @@ def main():
     for k, v in {"/*@@CODE_VARS_LIGHT@@*/": sh["code-vars-light"], "/*@@CODE_VARS_DARK@@*/": sh["code-vars-dark"],
                  "/*@@CODE_CSS@@*/": sh["code-css"], "<!--@@CODE_JS@@-->": code_js,
                  "/*@@CONFIG@@*/null": json.dumps(cfg, ensure_ascii=False).replace("</", "<\\/"),
-                 "@@TITLE@@": html.escape(g["title"]), "@@KICKER@@": html.escape(g.get("kicker", "")), "@@LEDE@@": g.get("lede", ""),
+                 "@@TITLE@@": html.escape(g["title"]),
+                 "@@SEARCH@@": search_meta(g["title"], "강의 내용을 단원별로 왜, 직관, 식, 직접 해 보는 실습, 자주 하는 오해 순서로 "
+                                           "설명하는 개념 이해 가이드 페이지다. 단원 카드에서 골라 읽고, 용어 카드 팝업과 그림, 조작하는 실습이 있다.",
+                                           [u.get("title", "") for u in units], "교재 해설서, 강의 노트, 학습 안내서와 비슷하다.",
+                                           g.get("search")),
+"@@KICKER@@": html.escape(g.get("kicker", "")), "@@LEDE@@": g.get("lede", ""),
                  "<!--@@HOME@@-->": home, "<!--@@UNITS@@-->": "\n\n".join(sections)}.items():
         page = page.replace(k, v)
     open(out, "w", encoding="utf-8").write(page)
