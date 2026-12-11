@@ -16,7 +16,7 @@ guide.json
   "unitFormat": "Ch.{u}",                              단원 이름표. 클리닉의 unitFormat과 같게
   "url": "https://claude.ai/artifact/…",               (게시 후) 이 가이드의 주소. 클리닉 링크에 쓴다
   "clinic": "https://claude.ai/artifact/…",            (선택) 약점 클리닉 주소. 상단 바에 링크
-  "search": "(선택) 검색용 설명 2~4문장",              claude:search meta. 없으면 제목과 단원 이름으로 만든다
+  "search": "(선택) 검색용 설명 2~4문장",              claude:search meta는 항상 넣는다. 그 문장을 직접 쓸 때만. 없으면 제목과 단원 이름으로 만든다
   "home": "home.html",                                 (선택) 첫 화면 카드 아래에 붙일 조각(개념 연결 지도 등)
   "units": [{"key": "1", "title": "단원 이름", "file": "units/1.html",
              "kicker": "(선택) 교재 장·절", "heading": "(선택) 단원 큰 제목", "intro": "(선택) 단원 머리말 HTML",

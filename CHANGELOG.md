@@ -20,7 +20,7 @@
 ### 클리닉·요약 페이지·이해 가이드: 빌드한 페이지에 `claude:search` meta와 문서 머리를 넣음
 - 계기: 빌드한 세 페이지 모두 `<meta name="claude:search">`가 없었다. claude.ai 아티팩트 서버는 게시하는 모든 페이지에 이 태그(페이지가 무엇이고 무엇을 하는지 2~4문장, 600자 미만)를 요구한다. 클리닉과 요약 페이지는 `<!DOCTYPE html>`, `charset`, `viewport` meta도 없이 `<title>`부터 시작해, 서버가 "HTML 문서는 `<!DOCTYPE html>`로 시작한다"고 정한 규칙에도 맞지 않았다. 가이드 틀은 이미 문서 머리가 있었다.
 - 판단: 설명 문장은 빌드가 제목, 산출물 종류별 고정 문장, 페이지에 보이는 단원·절 이름으로 만든다. 사람·과목 사정 같은 페이지에 없는 내용은 넣지 않는다. 직접 쓰고 싶으면 `subject.json`·`guide.json`의 `"search"`로 덮어쓴다. 세 빌드가 같은 함수(`build_summary.py`의 `search_meta`)를 써서 길이 제한과 이스케이프를 한곳에서 지킨다. 단원이 많아 600자를 넘으면 단원 이름을 뒤에서부터 빼고 "등"을 붙인다.
-- 바뀐 것: 세 페이지의 `<title>` 바로 뒤에 `claude:search` meta가 들어간다. 클리닉과 요약 페이지는 `<!DOCTYPE html>`, `<html lang="ko">`, `charset`, `viewport` meta로 시작한다(quirks 모드 → 표준 모드). `subject.json`과 `guide.json`에 선택 필드 `search`가 생겼다.
+- 바뀐 것: 세 페이지의 `<title>` 바로 뒤에 `claude:search` meta가 들어간다. 클리닉과 요약 페이지는 `<!DOCTYPE html>`, `<html lang="ko">`, `charset`, `viewport` meta로 시작한다(quirks 모드 → 표준 모드). meta는 빌드가 항상 넣는다. `subject.json`과 `guide.json`의 `search` 필드는 그 설명을 직접 쓰고 싶을 때만 쓰는 선택 필드다. 필수로 하면 기존 과목 데이터가 다시 빌드되지 않고, 설정 파일이 없는 요약 페이지와 규칙이 갈려서 선택으로 두었다(사용자와 합의).
 - 할 일: 이미 게시한 클리닉·요약 페이지·가이드는 다시 빌드·게시해야 meta가 들어간다.
 - 파일: `assets/clinic_template.html`, `assets/guide_template.html`, `scripts/build_clinic.py`, `scripts/build_guide.py`, `scripts/build_summary.py`, `SKILL.md`
 - 확인: `examples/subject.json`, `examples/guide`, 짧은 테스트 요약.md로 세 빌드를 돌려 머리를 봤다. 제목의 `"`·`&`가 속성 안에서 이스케이프되고, 단원 이름 속 `$\lambda$`, `**굵게**` 같은 표기는 빠진다. 단원 80개를 넣으면 581자로 줄고 "등"이 붙는다. 클리닉·요약 페이지를 `<!DOCTYPE>` 있을 때와 없을 때 Edge 헤드리스(폭 420·1200px)로 찍어 비교했다. 요약 페이지는 화소까지 같았고, 클리닉은 무작위로 고른 첫 문제만 달랐고 카드·칩·여백은 같았다.
