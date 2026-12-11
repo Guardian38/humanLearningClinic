@@ -24,6 +24,7 @@ KNOWN_TOOLS = {"matrix"}
 KNOWN_RUNNERS = {"js", "pyodide"}
 # 페이지의 parseAns가 읽는 꼴: 수, 분수, 소수, [1 2; 3 4], (1, 2, 3), "x = 3"
 ANS_OK = re.compile(r"^(?:[^=]*=\s*)?[\[(]?\s*-?\d+(?:[./]-?\d+)?(?:[\s,;]+-?\d+(?:[./]-?\d+)?)*\s*[\])]?$")
+FILL_MARK = re.compile(r"\[\[(\d+)\]\]")
 DEPENDENT = re.compile(r"위 문제|앞 문제|앞의 (예제|문제|실험)|같은 조건|같은 행렬|이전 문제")
 # 강의 자료의 번호 참조(question-rules.md 1절 1번). 문제·보기·힌트에 있으면 오류. 해설(e)은 검사하지 않는다
 # build_guide.py의 LECTURE_REF와 같게 유지한다
@@ -104,18 +105,41 @@ def validate(d):
             keys = ans if isinstance(ans, list) else [ans]
             if not keys or not all(isinstance(k, str) and k.strip() for k in keys):
                 errs.append(f"{tag}: 단답형 정답(ans)은 문자열이나 문자열 목록이어야 합니다")
-            elif not all(ANS_OK.match(re.sub(r"[−‐-―﹣－]", "-", k.strip())) for k in keys):
+            # 코딩 과목은 출력을 글자로 비교하는 것이 보통이라 경고하지 않는다
+            elif not (d.get("profile") or {}).get("code") and not all(ANS_OK.match(re.sub(r"[−‐-―﹣－]", "-", k.strip())) for k in keys):
                 warns.append(f"{tag}: 정답 {keys}가 수·행렬 꼴이 아니라 글자 그대로 비교합니다")
             if not q.get("e"):
                 warns.append(f"{tag}: 풀이·해설(e)이 없습니다")
+        elif t == "fill":
+            # 코드 빈칸 채우기: fill은 평문 코드, 빈칸 자리는 [[1]], [[2]]… / ans는 빈칸마다 정답 하나 또는 인정 답 목록
+            src, ans = q.get("fill"), q.get("ans")
+            if not isinstance(src, str) or not src.strip():
+                errs.append(f"{tag}: 빈칸 문제의 코드(fill)가 없습니다")
+            else:
+                nums = [int(m) for m in FILL_MARK.findall(src)]
+                if not nums:
+                    errs.append(f"{tag}: fill에 빈칸 표시 [[1]]이 없습니다")
+                elif nums != list(range(1, len(nums) + 1)):
+                    errs.append(f"{tag}: 빈칸 번호는 [[1]]부터 차례로 한 번씩 써야 합니다(지금 {nums})")
+                if not (isinstance(ans, list) and len(ans) == len(nums)):
+                    errs.append(f"{tag}: ans는 빈칸 수({len(nums)})만큼의 목록이어야 합니다")
+                else:
+                    for k, x in enumerate(ans):
+                        keys = x if isinstance(x, list) else [x]
+                        if not keys or not all(isinstance(s, str) and s.strip() for s in keys):
+                            errs.append(f"{tag}: 빈칸 {k + 1}의 정답은 문자열이나 문자열 목록이어야 합니다")
+                if re.search(r"&(lt|gt|amp);|<pre|<code", src):
+                    warns.append(f"{tag}: fill은 평문 코드입니다. &lt; 같은 HTML 이스케이프나 태그를 쓰지 말고 코드 그대로 쓰세요")
+            if not q.get("e"):
+                warns.append(f"{tag}: 해설(e)이 없습니다")
         else:
-            errs.append(f"{tag}: t는 'mc', 'short', 'open' 중 하나여야 합니다")
+            errs.append(f"{tag}: t는 'mc', 'short', 'open', 'fill' 중 하나여야 합니다")
         hints = q.get("hints")
         if hints is not None and not (isinstance(hints, list) and all(isinstance(h, str) and h for h in hints)):
             errs.append(f"{tag}: hints는 문자열 목록이어야 합니다")
         if q.get("work") not in (None, "photo", "text"):
             errs.append(f"{tag}: work는 'photo' 또는 'text'여야 합니다")
-        texts = [q.get("q", "")] + (q.get("o") or []) + (hints or []) + [q.get("e", "") if t in ("mc", "short") else q.get("a", "")] + (q.get("alts") or [])
+        texts = [q.get("q", "")] + (q.get("o") or []) + (hints or []) + [q.get("e", "") if t in ("mc", "short", "fill") else q.get("a", "")] + (q.get("alts") or [])
         for s in texts:
             if not isinstance(s, str):
                 continue
@@ -158,8 +182,10 @@ def validate(d):
         if q.get("code") or run is not None:
             if not (d.get("profile") or {}).get("code"):
                 errs.append(f"{tag}: code/run 문제는 profile.code(언어)가 있어야 합니다")
-            if t not in ("open", "short"):
-                errs.append(f"{tag}: code/run은 서술형(open, 코드 작성)이나 단답형(short, 출력 맞히기)에만 씁니다")
+            if t not in ("open", "short", "fill") or (t == "fill" and q.get("code")):
+                errs.append(f"{tag}: code/run은 서술형(open, 코드 작성)이나 단답형(short, 출력 맞히기)에, run은 빈칸 채우기(fill, 정답을 채운 코드의 출력 확인)에도 씁니다")
+            if t == "fill" and run is not None and run.get("sol"):
+                errs.append(f"{tag}: 빈칸 문제의 run에는 sol을 쓰지 않습니다. 빌드가 대표 정답을 채운 fill 코드를 실행해 run.out과 비교합니다")
         if run is not None:
             if not (isinstance(run, dict) and (isinstance(run.get("sol"), str) or isinstance(run.get("out"), str))):
                 errs.append(f"{tag}: run은 {{\"sol\": 모범 코드, \"out\": 의도한 출력, \"stdin\": 입력}} 꼴이고 sol이나 out이 있어야 합니다")
@@ -172,8 +198,10 @@ def validate(d):
     pl = prof.get("photoLimit")
     if pl is not None and not (isinstance(pl, dict) and isinstance(pl.get("n"), int) and isinstance(pl.get("of"), int) and 0 <= pl["n"] < pl["of"]):
         errs.append("profile.photoLimit는 {\"n\": 2, \"of\": 5}처럼 n < of인 정수여야 합니다")
-    if set(prof.get("genTypes") or []) - {"mc", "short", "open"}:
-        errs.append("profile.genTypes에는 'mc', 'short', 'open'만 쓸 수 있습니다")
+    if set(prof.get("genTypes") or []) - {"mc", "short", "open", "fill"}:
+        errs.append("profile.genTypes에는 'mc', 'short', 'open', 'fill'만 쓸 수 있습니다")
+    if "fillIgnoreCase" in prof and not isinstance(prof["fillIgnoreCase"], bool):
+        errs.append("profile.fillIgnoreCase는 true/false여야 합니다")
     tools = set(prof.get("tools") or [])
     if tools - KNOWN_TOOLS:
         errs.append(f"알 수 없는 도구: {sorted(tools - KNOWN_TOOLS)} (쓸 수 있는 것: {sorted(KNOWN_TOOLS)})")
@@ -242,6 +270,12 @@ def check_runs(d):
         if not run:
             continue
         tag, sol = q["id"], run.get("sol")
+        if q.get("t") == "fill":
+            # 빈칸 문제: 대표 정답(빈칸마다 첫 값)을 채운 코드를 실행한다. 과목 언어와 다른 언어의 문제는 실행하지 않는다
+            if q.get("lang") not in (None, code.get("lang")):
+                errs.append(f"{tag}: 이 빈칸 문제의 언어({q.get('lang')})는 이 컴퓨터의 실행기({runner})로 실행할 수 없어 run을 쓸 수 없습니다")
+                continue
+            sol = FILL_MARK.sub(lambda m: (lambda x: x[0] if isinstance(x, list) else x)(q["ans"][int(m.group(1)) - 1]), q["fill"])
         if isinstance(sol, str) and sol.strip():
             try:
                 p = run_sol(runner, sol, run.get("stdin", ""))
@@ -367,7 +401,7 @@ def main():
     n = len(d["questions"])
     print(f"작성: {out} ({len(page):,}자) · 단원 {len(d['units'])} · 개념 {len(d['concepts'])} · 문제 {n} "
           f"(객관식 {sum(q['t'] == 'mc' for q in d['questions'])}, 단답형 {sum(q['t'] == 'short' for q in d['questions'])}, "
-          f"서술형 {sum(q['t'] == 'open' for q in d['questions'])}, 종이 풀이 {sum(q.get('work') == 'photo' for q in d['questions'])})")
+          f"서술형 {sum(q['t'] == 'open' for q in d['questions'])}, 빈칸 {sum(q['t'] == 'fill' for q in d['questions'])}, 종이 풀이 {sum(q.get('work') == 'photo' for q in d['questions'])})")
     sys.exit(0 if ok else 1)
 
 
