@@ -55,6 +55,22 @@ def math_layout_warn(s):
     return None
 
 
+# 문제 문장의 조건 표지 (가)(나)…·(ㄱ)(ㄴ)… 뒤에 빈칸이 오면 항목의 시작으로 본다("(가)는 …" 같은 언급은 아님)
+COND_MARK = re.compile(r"\((?:[가나다라마바사아자차카타파하]|[ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ])\)(?=\s)")
+
+
+def cond_layout_warn(s):
+    """조건 (가)(나)…가 둘 이상인데 줄 맨 앞(<br> 바로 뒤)에 있지 않은 것이 있으면 경고 문구를 돌려준다.
+    템플릿의 condBlocks는 줄 맨 앞의 표지만 블록으로 묶는다(question-rules.md 1절 8번)."""
+    marks = list(COND_MARK.finditer(s))
+    if len(marks) < 2:
+        return None
+    inline = [m.group(0) for m in marks if not re.search(r"(^|<br\s*/?>)\s*$", s[:m.start()], re.I)]
+    if inline:
+        return f"조건 {', '.join(inline)}가 발문이나 다른 조건과 같은 줄에 있습니다. 항목마다 <br> 뒤 줄 맨 앞에 표지를 두면 블록으로 보입니다: {s[:60]}"
+    return None
+
+
 def validate(d):
     errs, warns = [], []
     for k in ("title", "role", "units", "concepts", "questions"):
@@ -165,6 +181,10 @@ def validate(d):
                 errs.append(f"{tag}: fig에는 svg나 src가 있어야 합니다")
             elif not f.get("alt"):
                 errs.append(f"{tag}: fig.alt(그림 설명)가 없습니다. Claude는 채점·검토 때 이 설명으로만 그림을 압니다")
+        if isinstance(q.get("q"), str):
+            w = cond_layout_warn(q["q"])
+            if w:
+                warns.append(f"{tag}: {w}")
         if DEPENDENT.search(q.get("q", "")):
             warns.append(f"{tag}: 다른 문제에 기대는 표현이 있는지 확인하세요: {q['q'][:60]}")
         shown = [q.get("q")] + list(q.get("o") or []) + list(q.get("hints") or [])

@@ -110,6 +110,12 @@ select, .btn, .seg button {
 .qhead .concept { background: var(--surface-2); border-radius: 6px; padding: 1px 8px; }
 .qhead .why { margin-left: auto; }
 .stem { margin: 8px 0 14px; font-weight: 500; font-size: 1.04rem; }
+/* 문제 문장의 (가)(나)(다)… 조건: 발문과 떼어 한 항목씩 블록으로 보인다(condBlocks) */
+.conds { margin: 10px 0 4px; padding: 8px 14px; border: 1px solid var(--border); border-left: 3px solid var(--accent); border-radius: 8px; background: var(--surface-2); font-weight: 400; font-size: .98rem; }
+.cond { display: flex; gap: 8px; }
+.cond + .cond { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--border); }
+.cond .cl { flex: none; font-weight: 700; color: var(--accent); }
+.cond > div { min-width: 0; }
 /* 블록 수식($$…$$): 넓은 행렬·연립방정식은 화면 밖으로 넘치지 않고 가로로 스크롤한다 */
 mjx-container[display="true"] { display: block; max-width: 100%; overflow-x: auto; overflow-y: hidden; margin: .5em 0 !important; padding: 2px 0; }
 pre { margin: 8px 0; padding: 10px 12px; border-radius: 6px; background: var(--code-bg); color: var(--code-fg); border: 1px solid var(--border); overflow-x: auto; white-space: pre; tab-size: 4; font-family: var(--font-mono); font-size: .88rem; font-weight: 400; line-height: 1.5; }
@@ -340,7 +346,8 @@ const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 function plain(html) {
   const d = document.createElement('div');
-  d.innerHTML = String(html).replace(/<sup>(.*?)<\/sup>/g, '^$1').replace(/<sub>(.*?)<\/sub>/g, '_$1');
+  // <br>은 줄바꿈으로 남긴다: 버리면 "…쓰시오.(가) …"처럼 조건이 앞 문장에 붙어 Claude에게 간다
+  d.innerHTML = String(html).replace(/<sup>(.*?)<\/sup>/g, '^$1').replace(/<sub>(.*?)<\/sub>/g, '_$1').replace(/<br\s*\/?>/gi, '\u0001');
   // 코드 블록은 줄바꿈·들여쓰기를 지켜 ``` 블록으로 옮긴다(공백 정리에서 빼 둔다)
   const keep = [];
   d.querySelectorAll('pre').forEach(p => {
@@ -349,7 +356,7 @@ function plain(html) {
     p.replaceWith(`\u0000${keep.length - 1}\u0000`);
   });
   d.querySelectorAll('code').forEach(c => c.replaceWith('`' + c.textContent + '`'));
-  return d.textContent.replace(/\s+/g, ' ').trim().replace(/\s*\u0000(\d+)\u0000\s*/g, (m, k) => '\n```' + keep[k][0] + '\n' + keep[k][1] + '\n```\n').trim();
+  return d.textContent.replace(/\s+/g, ' ').replace(/ ?\u0001 ?/g, '\n').trim().replace(/\s*\u0000(\d+)\u0000\s*/g, (m, k) => '\n```' + keep[k][0] + '\n' + keep[k][1] + '\n```\n').trim();
 }
 // 텍스트(AI 출제·수정 문제)의 코드: ```로 감싼 블록과 `인라인 코드`만 살리고 나머지는 이스케이프한다
 // 줄바꿈(\n)은 <br>로 그리고, 문제 은행과 같은 꾸밈 태그(<br>, <b>, <i>, <u>, <sub>, <sup>)는 AI가 써도 살린다
@@ -384,6 +391,25 @@ function richText(s) {
     i = m.index + m[0].length;
   }
   return out + inlineCode(s.slice(i));
+}
+// 문제 문장의 조건 (가)(나)(다)… 또는 (ㄱ)(ㄴ)(ㄷ)…: 줄(<br>로 나뉜 조각) 맨 앞에 표지가 오는 줄이 둘 이상 이어지면
+// 한 블록으로 묶어 항목마다 한 줄씩 보인다. 문장 중간의 "(가)는 …" 같은 언급은 건드리지 않는다
+const COND_LBL = /^\s*(\((?:[가나다라마바사아자차카타파하]|[ㄱㄴㄷㄹㅁㅂㅅㅇㅈㅊㅋㅌㅍㅎ])\))\s+/;
+function condBlocks(html) {
+  const parts = String(html == null ? '' : html).split(/<br\s*\/?>/i);
+  if (parts.filter(p => COND_LBL.test(p)).length < 2) return html;
+  let h = '', afterText = false, run = [];
+  const text = t => { if (!afterText && !t.trim()) return; h += (afterText ? '<br>' : '') + t; afterText = true; };
+  const flush = () => {
+    if (run.length >= 2) {
+      h += '<div class="conds">' + run.map(p => { const m = p.match(COND_LBL); return `<div class="cond"><span class="cl">${m[1]}</span><div>${p.slice(m[0].length)}</div></div>`; }).join('') + '</div>';
+      afterText = false;
+    } else run.forEach(text);
+    run = [];
+  };
+  for (const p of parts) { if (COND_LBL.test(p)) run.push(p); else { flush(); text(p); } }
+  flush();
+  return h;
 }
 
 /* ---------- 코드: 문법 색칠, 답안 편집기, 실행과 출력 비교 ---------- */
@@ -644,6 +670,7 @@ function paint(el, html) {
 }
 
 /* ---------- 과목 공통 출제 규칙과 과목별 규칙 ---------- */
+const COND_RULE = '문제에 (가), (나), (다)…(또는 (ㄱ), (ㄴ), (ㄷ)…)처럼 여러 조건·제시문·논증이 나란히 주어지면 발문 문장에 넣지 않는다. 발문을 먼저 쓰고, 항목마다 줄을 바꿔(\\n) 줄 맨 앞에 표지를 두고 한 줄에 한 항목씩 쓴다(예: "다음 두 논증을 비교하시오.\\n(가) …\\n(나) …"). 화면은 이런 줄들을 한 블록으로 묶어 보인다.';
 const MATH_RULE = '수식은 LaTeX로 쓴다. 문장 안에는 기호 이름이나 아주 짧은 식만 $…$로 두고(예: $x_1$, $A^{-1}$, $k$), 행렬·연립방정식·여러 단계 계산·등호가 든 긴 식은 문장에서 빼서 $$…$$ 블록으로 따로 둔다(예: 설명 문장 뒤에 $$A=\\begin{bmatrix}1&2\\\\3&4\\end{bmatrix}$$, 이어서 다음 설명). 한 문장에 식을 여러 개 이어 붙이지 않고 "설명 → 식 블록 → 설명" 순서로 쓴다. JSON 문자열 안에서는 역슬래시를 두 번(\\\\) 써서 이스케이프한다. 코드는 ```로 감싼 코드 블록(줄바꿈은 \\n, 들여쓰기는 공백)으로, 짧은 코드 조각은 `…`로 쓴다. 그 밖의 HTML(<pre> 포함)과 마크다운은 쓰지 않는다.';
 const COMMON_RULES = [
   '문제는 그 자체로 완결되어야 한다. "위 문제", "앞의 예제", "같은 조건에서" 같은 표현을 쓰지 말고, 풀이에 필요한 수치와 조건을 문제 안에 모두 적는다. 강의 노트에서 빌려 올 수 있는 것은 식(번호가 아닌 식 그 자체), 기호, 용어, 설명뿐이다. 문제·보기·힌트에 식 번호("식 (6.1)"), 알고리즘·그림·표·예제 번호("알고리즘 5-11", "그림 6-6"), 라인 번호를 쓰지 않는다. 이름과 함께여도 쓰지 않고, 필요한 식·조건·절차는 문제 안에 직접 적는다. 번호는 해설의 근거로만 쓸 수 있다.',
@@ -1460,10 +1487,10 @@ function disputeHTML(q) {
 const JUDGE = { accept: ['correct', '이의 인정'], partial: ['partial', '일부 인정'], reject: ['wrong', '이의 기각'] };
 function fixPreview(q, r) {
   const f = r.revised;
-  if (q.t === 'short') return `<div style="margin:0;font-weight:500">${richText(f.q)}</div><div style="margin:6px 0 0"><b>정답</b> ${esc([].concat(f.ans).join(' 또는 '))}</div>${f.e ? `<div style="margin:6px 0 0"><b>풀이</b> ${richText(f.e)}</div>` : ''}`;
-  if (q.t === 'fill') return `<div style="margin:0;font-weight:500">${richText(f.q)}</div>${fillCodeHTML({ lang: q.lang, ...f }, 'key')}${fillTable(f, null)}${f.e ? `<div style="margin:6px 0 0"><b>해설</b> ${richText(f.e)}</div>` : ''}`;
-  if (q.t === 'mc') return `<div style="margin:0;font-weight:500">${richText(f.q)}</div><ul>${f.o.map((o, i) => `<li${i === f.a ? ' style="color:var(--ok);font-weight:600"' : ''}>${LETTERS[i]} ${richText(o)}${i === f.a ? ' (정답)' : ''}</li>`).join('')}</ul>${f.e ? `<div style="margin:6px 0 0"><b>해설</b> ${richText(f.e)}</div>` : ''}`;
-  return `<div style="margin:0;font-weight:500">${richText(f.q)}</div><div style="margin:6px 0 0"><b>모범 답안</b> ${richText(f.a)}</div>`;
+  if (q.t === 'short') return `<div style="margin:0;font-weight:500">${condBlocks(richText(f.q))}</div><div style="margin:6px 0 0"><b>정답</b> ${esc([].concat(f.ans).join(' 또는 '))}</div>${f.e ? `<div style="margin:6px 0 0"><b>풀이</b> ${richText(f.e)}</div>` : ''}`;
+  if (q.t === 'fill') return `<div style="margin:0;font-weight:500">${condBlocks(richText(f.q))}</div>${fillCodeHTML({ lang: q.lang, ...f }, 'key')}${fillTable(f, null)}${f.e ? `<div style="margin:6px 0 0"><b>해설</b> ${richText(f.e)}</div>` : ''}`;
+  if (q.t === 'mc') return `<div style="margin:0;font-weight:500">${condBlocks(richText(f.q))}</div><ul>${f.o.map((o, i) => `<li${i === f.a ? ' style="color:var(--ok);font-weight:600"' : ''}>${LETTERS[i]} ${richText(o)}${i === f.a ? ' (정답)' : ''}</li>`).join('')}</ul>${f.e ? `<div style="margin:6px 0 0"><b>해설</b> ${richText(f.e)}</div>` : ''}`;
+  return `<div style="margin:0;font-weight:500">${condBlocks(richText(f.q))}</div><div style="margin:6px 0 0"><b>모범 답안</b> ${richText(f.a)}</div>`;
 }
 function objectionHTML(q, a) {
   const o = P.ui.obj;
@@ -1511,13 +1538,13 @@ function renderCard() {
   h += `<span class="concept">${esc(CONCEPTS[concept][0])}</span>${q && q.fixed ? `<span class="concept" title="${esc(q.fixed.changes || '')}">이의 제기로 수정됨</span>` : ''}${wtxt && q ? `<span class="why">${esc(wtxt)}</span>` : ''}</div>`;
   if (P.ui.note) h += `<p class="hint" style="margin:6px 0 0">${esc(P.ui.note)}</p>`;
   if (q && P.ui.applied) {
-    h += `<div class="stem">${T(q, q.q)}</div>${figHTML(q)}<div class="panel ok"><span class="lbl">수정안을 적용했습니다</span>정답이 바뀌어서 이 문제의 이전 풀이는 숙련도에서 뺐습니다. 방금 고친 정답을 읽었으니 바로 다시 풀지 않고, 다른 문제 ${FIX_GAP}개를 푼 뒤에 다시 냅니다.${q.fixed && q.fixed.changes ? `<p style="margin:6px 0 0"><b>고친 내용</b> ${esc(q.fixed.changes)}</p>` : ''}</div>`;
+    h += `<div class="stem">${condBlocks(T(q, q.q))}</div>${figHTML(q)}<div class="panel ok"><span class="lbl">수정안을 적용했습니다</span>정답이 바뀌어서 이 문제의 이전 풀이는 숙련도에서 뺐습니다. 방금 고친 정답을 읽었으니 바로 다시 풀지 않고, 다른 문제 ${FIX_GAP}개를 푼 뒤에 다시 냅니다.${q.fixed && q.fixed.changes ? `<p style="margin:6px 0 0"><b>고친 내용</b> ${esc(q.fixed.changes)}</p>` : ''}</div>`;
     h += `<div class="row" style="margin-top:18px"><span class="spacer"></span><button type="button" class="btn primary" data-act="next">다음 문제</button></div>`;
     paint($('#card'), h);
     return;
   }
   if (q) {
-    h += `<div class="stem">${T(q, q.q)}</div>` + figHTML(q);
+    h += `<div class="stem">${condBlocks(T(q, q.q))}</div>` + figHTML(q);
     h += a && a.dunno ? dunnoBody(q, a) : q.t === 'mc' ? mcBody(q, a) : q.t === 'short' ? shortBody(q, a) : q.t === 'fill' ? fillBody(q, a) : openBody(q, a);
     if (a) h += guideLink(q.concept);
     h += objectionHTML(q, a);
@@ -1795,6 +1822,7 @@ function objPrompt(q, a, text) {
 - 채점 판정을 다시 볼 때도 같은 기준을 쓴다: ${ALT_RULE}
 - retest: 학생 답안이 고친 문제로도 맞더라도, 문제 조건이나 요구하는 근거·방법이 크게 바뀌어 학생이 새 기준으로 다시 풀어 봐야 하면 true. 채점 기준을 잘못 적용했던 것이거나 모범 답안을 보완(다른 인정 답안 추가, 표현 정리)한 정도면 false.
 - ${MATH_RULE}${TOOL_HINT()}
+- ${COND_RULE}
 
 ${context(q, a)}
 
@@ -1956,7 +1984,7 @@ async function genFollowup(a) {
     .map(d => `- [${REASONS[d.reason] || '기타'}] ${d.stem}${d.note ? ` (학생 의견: ${d.note})` : ''}`).join('\n') || '(없음)';
   const fixed = [...store.fixes.values()].sort((x, y) => y.ts - x.ts).slice(0, 10)
     .map(f => `- ${f.changes || '수정됨'} (학생 이의: ${String(f.objection || '').slice(0, 160)})`).join('\n') || '(없음)';
-  const siblings = allQ().filter(x => x.concept === q.concept && x.id !== q.id).slice(0, 25).map(x => `- ${PT(x, x.q).slice(0, 140)}`).join('\n') || '(없음)';
+  const siblings = allQ().filter(x => x.concept === q.concept && x.id !== q.id).slice(0, 25).map(x => `- ${PT(x, x.q).replace(/\s*\n\s*/g, ' ').slice(0, 140)}`).join('\n') || '(없음)';
   const p = a.probe && a.probe.misconception ? `${a.probe.misconception}: ${a.probe.diagnosis}` : '(진단 없음)';
   const x = a.explain;
   const prompt = `${ROLE}
@@ -1972,7 +2000,8 @@ ${COMMON_RULES.map((r, i) => `${i + 1}. ${r}`).join('\n')}
 5. 객관식은 보기 4개, 정답은 정확히 하나. 오답 보기는 흔한 오해에서 나온 그럴듯한 것으로 하고, 정답의 위치를 무작위로 정한다. 단답형은 정답이 수나 행렬 하나로 정해지게 한다.${GEN_TYPES.includes('fill') ? ' 빈칸 채우기는 빈칸마다 강의 노트로 답이 하나로 정해지는 짧은 조각(키워드, 이름, 짧은 식)만 비우고, 글자로만 비교하므로 똑같이 맞는 다른 표기(예: super(t, m)와 super(t,m)는 같음, this.x와 x처럼 다른 표기)는 ans의 그 빈칸 목록에 모두 적는다. 빈칸끼리 답이 서로 기대지 않게 한다.' : ''}
 6. 서술형은 맞는 근거가 여러 갈래(몇 개든)인 문제에서 그중 둘 이상을 요구하지 않게 한다. 모범 답안은 한 갈래로 쓰고, 똑같이 인정되는 다른 근거는 갈래마다 하나씩 alts에 적는다(개수 제한 없음). 학생이 다른 근거를 연습해야 하면 문제에서 "○○를 이용해"처럼 그 근거를 명시해 요구한다.
 7. ${MATH_RULE}${TOOL_HINT()}${CODE_GEN_RULE ? '\n' + CODE_GEN_RULE : ''}
-${subjRules('genRules', CODE_GEN_RULE ? 9 : 8)}
+${CODE_GEN_RULE ? 9 : 8}. ${COND_RULE}
+${subjRules('genRules', CODE_GEN_RULE ? 10 : 9)}
 
 [학생이 이의를 제기해 뺀 문제들: 이런 유형은 피하라]
 ${avoid}
